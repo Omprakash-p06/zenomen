@@ -46,6 +46,10 @@ pub fn spawn_monitoring_worker(
             // `static`: the worker's lifetime is the only lifetime it needs.
             let mutation_in_flight = Arc::new(AtomicBool::new(false));
 
+            // A GitHub Releases check runs off-thread; this stops repeated
+            // clicks from stacking several requests.
+            let update_check_in_flight = Arc::new(AtomicBool::new(false));
+
             // 1. Initial report of hardware capabilities
             let capabilities = provider.capabilities();
             if event_sender
@@ -267,6 +271,49 @@ pub fn spawn_monitoring_worker(
                             }
                             let _ =
                                 event_sender.send(AppEvent::ConfigLoaded(current_config.clone()));
+                        }
+                        AppCommand::CheckForUpdates => {
+                            if update_check_in_flight.swap(true, Ordering::SeqCst) {
+                                tracing::debug!(
+                                    "update check already in flight; ignoring duplicate request"
+                                );
+                            } else {
+                                let _ = event_sender.send(AppEvent::UpdateStatusChanged(
+                                    crate::update::UpdateStatus::Checking,
+                                ));
+                                let tx = event_sender.clone();
+                                let flag = Arc::clone(&update_check_in_flight);
+                                let fail_flag = Arc::clone(&update_check_in_flight);
+                                let spawned = thread::Builder::new()
+                                    .name("zenomen-update-check".to_string())
+                                    .spawn(move || {
+                                        let status = match crate::update::check_latest(env!(
+                                            "CARGO_PKG_VERSION"
+                                        )) {
+                                            Ok(crate::update::UpdateCheck::UpToDate) => {
+                                                crate::update::UpdateStatus::UpToDate
+                                            }
+                                            Ok(crate::update::UpdateCheck::Available(info)) => {
+                                                crate::update::UpdateStatus::Available {
+                                                    version: info.version,
+                                                    url: info.url,
+                                                }
+                                            }
+                                            Err(e) => crate::update::UpdateStatus::Failed(
+                                                e.to_string(),
+                                            ),
+                                        };
+                                        let _ = tx.send(AppEvent::UpdateStatusChanged(status));
+                                        flag.store(false, Ordering::SeqCst);
+                                    });
+                                if let Err(e) = spawned {
+                                    fail_flag.store(false, Ordering::SeqCst);
+                                    tracing::warn!(
+                                        error = %e,
+                                        "could not spawn the update-check thread"
+                                    );
+                                }
+                            }
                         }
                         AppCommand::SetFanMode(mode) => {
                             tracing::info!(mode = mode.as_str(), "applying fan mode via service");

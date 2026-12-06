@@ -211,6 +211,18 @@ jobs:
           rm -f SHA256SUMS-linux.txt SHA256SUMS-windows.txt
           cat SHA256SUMS
 
+      # Generate the notes once into a file and publish exactly that file.
+      # `generate_release_notes: true` on a re-run appends a second copy of the
+      # same "What's Changed" block to an existing release, which is how the
+      # v1.0.0 body ended up repeated four times. A body_path is idempotent.
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/releases/generate-notes" \
+            -f tag_name="${{ github.ref_name }}" --jq .body > release-notes.md
+          cat release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -218,4 +230,5 @@ jobs:
             artifacts/*
           draft: false
           prerelease: false
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false

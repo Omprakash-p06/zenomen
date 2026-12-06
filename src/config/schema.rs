@@ -21,6 +21,8 @@ pub struct AppConfig {
     pub telemetry: TelemetryConfig,
     #[serde(default)]
     pub display: DisplayConfig,
+    #[serde(default)]
+    pub updates: UpdatesConfig,
 }
 
 /// General application preferences.
@@ -57,6 +59,23 @@ fn default_theme() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+/// Automatic update checks against GitHub Releases.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdatesConfig {
+    /// Whether the GUI checks GitHub Releases for a newer version at startup.
+    /// A manual check from Settings always works regardless of this flag.
+    #[serde(default = "default_true")]
+    pub check_for_updates: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            check_for_updates: true,
+        }
+    }
 }
 
 /// Telemetry sampling and history window configuration.

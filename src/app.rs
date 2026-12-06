@@ -117,6 +117,14 @@ impl ZenOmenApp {
         let ui = self.ui.clone();
         let commands = self.commands.clone();
         if let Some(ui) = ui.upgrade() {
+            ui.on_check_for_updates(move || {
+                send_command(&commands, AppCommand::CheckForUpdates);
+            });
+        }
+
+        let ui = self.ui.clone();
+        let commands = self.commands.clone();
+        if let Some(ui) = ui.upgrade() {
             ui.on_history_window_changed(move |seconds| {
                 if seconds >= 2 {
                     send_command(&commands, AppCommand::SetHistoryWindow(seconds as usize));
@@ -539,6 +547,9 @@ fn apply_to_ui(ui: &AppWindow, state: &AppState, event: &AppEvent) {
 
     ui.set_service_status_text(state.service_status.description().into());
     ui.set_polkit_status_text(state.polkit_status.as_str().into());
+
+    ui.set_update_status(state.update_status.message().into());
+    ui.set_update_available(state.update_status.is_available());
 
     ui.set_rgb_variant(state.rgb_variant.map(|v| v.name()).unwrap_or("None").into());
     if let Some(profile) = &state.active_rgb_profile {

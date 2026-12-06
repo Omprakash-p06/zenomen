@@ -82,6 +82,8 @@ pub struct AppState {
     pub display_refresh_rate: Option<u32>,
     /// Currently active system preset name ("quiet", "balanced", "auto", "performance"), if set.
     pub active_preset: Option<String>,
+    /// Latest GitHub Releases update status. Check-only: nothing is installed.
+    pub update_status: crate::update::UpdateStatus,
 }
 
 impl Default for AppState {
@@ -112,6 +114,7 @@ impl Default for AppState {
             memory_telemetry: crate::hardware::ZenomenMemoryTelemetry::default(),
             display_refresh_rate: None,
             active_preset: None,
+            update_status: crate::update::UpdateStatus::Unknown,
         }
     }
 }
@@ -247,6 +250,9 @@ impl AppState {
             },
             AppEvent::DisplayRefreshRateChanged(hz) => {
                 self.display_refresh_rate = *hz;
+            }
+            AppEvent::UpdateStatusChanged(status) => {
+                self.update_status = status.clone();
             }
             AppEvent::ServiceStatusChanged(status) => {
                 self.service_status = status.clone();

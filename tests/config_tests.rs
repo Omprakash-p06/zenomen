@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zenomen::config::{
     AppConfig, GeneralConfig, MAX_POLLING_INTERVAL_MS, MIN_POLLING_INTERVAL_MS, TelemetryConfig,
-    load_or_default, save_atomic,
+    UpdatesConfig, load_or_default, save_atomic,
 };
 
 fn temp_test_dir(name: &str) -> PathBuf {
@@ -33,6 +33,30 @@ fn config_default_values_match_specification() {
     assert!(!config.general.autostart);
     assert_eq!(config.telemetry.history_window, 120);
     assert_eq!(config.telemetry.polling_interval_ms, 1000);
+}
+
+#[test]
+fn config_updates_default_on_and_legacy_configs_still_load() {
+    assert!(
+        AppConfig::default().updates.check_for_updates,
+        "update checks default to on"
+    );
+
+    // A config written before `[updates]` existed must still parse, defaulting on.
+    let legacy = "[general]\ntheme = \"dark\"\n";
+    let parsed: AppConfig = toml::from_str(legacy).expect("legacy config parses");
+    assert!(parsed.updates.check_for_updates);
+
+    // Turning it off must survive a save/load round trip.
+    let disabled = AppConfig {
+        updates: UpdatesConfig {
+            check_for_updates: false,
+        },
+        ..Default::default()
+    };
+    let text = toml::to_string(&disabled).expect("serialises");
+    let reparsed: AppConfig = toml::from_str(&text).expect("parses");
+    assert!(!reparsed.updates.check_for_updates);
 }
 
 #[test]
