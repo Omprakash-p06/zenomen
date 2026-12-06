@@ -1,4 +1,4 @@
-# ADR-002: Direct HP BIOS Interface via WMI hpqBIntM vs Kernel Drivers
+# ADR-005: Direct HP BIOS Interface via WMI hpqBIntM vs Kernel Drivers
 
 - **Status:** Accepted (2026-11-07)
 - **Date:** 2026-11-07

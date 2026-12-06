@@ -1,10 +1,10 @@
 # ADR-002: Migrate the production UI to GPUI-CE
 
-- **Status:** Accepted (user decision, 2026-11-07)
+- **Status:** Accepted (staged in `src/ui/` behind ADR-004; Slint 1.18 remains the shipped v1.0.0 runtime UI)
 - **Date:** 2026-11-07
 - **Decision owner:** ZenOmen maintainers
 - **Supersedes:** ADR-001 (Retain Slint as the UI framework)
-- **Related:** `.planning/phases/06-cross-platform-windows-linux-release/06-CONTEXT.md`, `REQUIREMENTS.md` `UI-01`…`UI-04`
+- **Related:** `src/ui/`, `docs/decisions/ADR-004-cross-platform-ui.md` (`UI-01`…`UI-04`)
 
 ## Context
 
