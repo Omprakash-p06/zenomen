@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pinned WiX Toolset to `4.0.6` (MS-RL) in [`.github/workflows/release.yml`](.github/workflows/release.yml) and consolidated MSI definition at [`packaging/windows/wix/ZenOmen.wxs`](packaging/windows/wix/ZenOmen.wxs) (removed duplicate `packaging/windows/ZenOmen.wxs`).
 - Hardened [`packaging/linux/AppRun`](packaging/linux/AppRun) with binary presence/execute checks and [`tests/linux_gpu_tests.rs`](tests/linux_gpu_tests.rs) timeout handling under concurrent test runs.
 
+### Fixed
+- Linux auto-fan restoration no longer trusts the `pwm1_enable` mode byte on board `8A3D`. `zenomen-hw` skips a redundant `pwm1_enable` write (each write re-runs the kernel's hand-back sequence), re-applies the active ACPI thermal profile after an actual restore to re-arm the EC curve (the reachable equivalent of the validated `0x1A` step, since Linux userspace cannot send WMI opcodes), and verifies with the fan tachometers plus CPU temperature. A zero-RPM stall above 50 °C is now reported as a failed restore instead of a successful `auto`; parked fans below that temperature remain a valid idle state. Direct max→auto validation on `8A3D / F.22` did **not** reproduce the reported stall, so this is a hardening and honesty fix rather than a confirmed cure — see [`docs/hardware/AUTO_FAN_VALIDATION.md`](docs/hardware/AUTO_FAN_VALIDATION.md) §4.4.
+
 ### Security
 - Bumped the transitive `url` crate from `2.5.8` to `2.5.9` (with `form_urlencoded` `1.2.2` → `1.2.3`) to remediate [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592), a stack overflow in `Url::origin()` on nested `blob:` URLs. `url` is not a direct dependency — it arrives via `slint-build`, `slint-macros`, and `webbrowser`. Restores a clean `cargo audit` gate.
 

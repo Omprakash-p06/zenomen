@@ -44,6 +44,40 @@ impl MockSysfs {
     fn backend(&self) -> HardwareBackend {
         HardwareBackend::new(&self.root)
     }
+
+    fn hwmon_dir(&self) -> PathBuf {
+        self.root.join("sys/devices/platform/hp-wmi/hwmon/hwmon5")
+    }
+
+    fn pwm_path(&self) -> PathBuf {
+        self.hwmon_dir().join("pwm1_enable")
+    }
+
+    fn platform_profile_path(&self) -> PathBuf {
+        self.root.join("sys/firmware/acpi/platform_profile")
+    }
+
+    /// Publish a DMI board name, enabling board-conditional fan policy.
+    fn set_board_name(&self, board: &str) {
+        let dmi_dir = self.root.join("sys/class/dmi/id");
+        fs::create_dir_all(&dmi_dir).expect("failed to create mock dmi dir");
+        fs::write(dmi_dir.join("board_name"), format!("{board}\n")).unwrap();
+    }
+
+    /// Overwrite the mock tachometer readings.
+    fn set_fan_rpms(&self, cpu: u32, gpu: u32) {
+        fs::write(self.hwmon_dir().join("fan1_input"), format!("{cpu}\n")).unwrap();
+        fs::write(self.hwmon_dir().join("fan2_input"), format!("{gpu}\n")).unwrap();
+    }
+
+    /// Publish a CPU package temperature sensor the way the sensor registry
+    /// discovers it (an `acpitz` hwmon device).
+    fn set_cpu_temp_millidegrees(&self, millidegrees: u32) {
+        let dir = self.root.join("sys/class/hwmon/hwmon0");
+        fs::create_dir_all(&dir).expect("failed to create mock cpu hwmon dir");
+        fs::write(dir.join("name"), "acpitz\n").unwrap();
+        fs::write(dir.join("temp1_input"), format!("{millidegrees}\n")).unwrap();
+    }
 }
 
 impl Drop for MockSysfs {
@@ -175,6 +209,114 @@ fn test_mock_backend_fan_control() {
 
     // Manual mode rejected
     assert!(backend.set_fan_mode("manual").is_err());
+}
+
+#[test]
+fn test_auto_restore_rearms_ec_profile_on_stall_board() {
+    let mock = MockSysfs::new("fan_stall_rearm");
+    mock.set_board_name("8A3D");
+    let backend = mock.backend();
+
+    // The mock's platform_profile carries a trailing newline; the re-arm writes
+    // the active value back without it, which proves the write reached sysfs.
+    assert_eq!(
+        fs::read_to_string(mock.platform_profile_path()).unwrap(),
+        "balanced\n"
+    );
+
+    assert_eq!(backend.set_fan_mode("max").expect("should set max"), "max");
+    assert_eq!(
+        backend.set_fan_mode("auto").expect("should set auto"),
+        "auto"
+    );
+    assert_eq!(
+        fs::read_to_string(mock.platform_profile_path()).unwrap(),
+        "balanced",
+        "auto restore must re-apply the active thermal profile to re-arm the EC curve"
+    );
+    assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Auto);
+}
+
+#[test]
+fn test_auto_restore_reports_zero_rpm_stall_instead_of_success() {
+    let mock = MockSysfs::new("fan_stall_zero");
+    mock.set_board_name("8A3D");
+    mock.set_fan_rpms(0, 0);
+    mock.set_cpu_temp_millidegrees(62_000);
+    let backend = mock.backend();
+
+    let err = backend
+        .set_fan_mode("auto")
+        .expect_err("a stalled EC must not be reported as a successful restore");
+    match err {
+        HardwareControlError::VerificationFailed { ref actual, .. } => {
+            assert!(actual.contains("0 RPM"), "unexpected detail: {actual}");
+        }
+        other => panic!("expected VerificationFailed, got {other:?}"),
+    }
+
+    // The mode byte still claims auto: it is the tachometers, not the mode,
+    // that expose the stall. The re-arm ran even though nothing was written.
+    assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Auto);
+    assert_eq!(
+        fs::read_to_string(mock.platform_profile_path()).unwrap(),
+        "balanced",
+        "an already-stalled EC must be re-armed on an auto request"
+    );
+}
+
+#[test]
+fn test_auto_restore_accepts_parked_fans_while_cool() {
+    let mock = MockSysfs::new("fan_parked_cool");
+    mock.set_board_name("8A3D");
+    mock.set_fan_rpms(0, 0);
+    mock.set_cpu_temp_millidegrees(36_000);
+    let backend = mock.backend();
+
+    // The EC parks the fans at idle by design; zeros are not a stall here, and
+    // a healthy restore must not be reported as failed.
+    assert_eq!(
+        backend.set_fan_mode("auto").expect("should set auto"),
+        "auto"
+    );
+    // Nothing needed re-arming, so the thermal profile is untouched.
+    assert_eq!(
+        fs::read_to_string(mock.platform_profile_path()).unwrap(),
+        "balanced\n"
+    );
+}
+
+#[test]
+fn test_auto_restore_does_not_fault_unlisted_boards_reporting_zero_rpm() {
+    let mock = MockSysfs::new("fan_zero_unlisted");
+    mock.set_fan_rpms(0, 0);
+    let backend = mock.backend();
+
+    // No DMI board name: parked fans are not this bug, so the mode read-back
+    // stays the contract.
+    assert_eq!(
+        backend.set_fan_mode("auto").expect("should set auto"),
+        "auto"
+    );
+}
+
+#[test]
+fn test_auto_restore_skips_redundant_pwm_write() {
+    let mock = MockSysfs::new("fan_auto_idempotent");
+    let backend = mock.backend();
+
+    // A redundant `pwm1_enable=2` write re-runs hp-wmi's stall sequence, so an
+    // already-active mode must not be written again. Making the file read-only
+    // turns any attempted write into an IoError.
+    let pwm = mock.pwm_path();
+    let mut permissions = fs::metadata(&pwm).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&pwm, permissions).unwrap();
+
+    assert_eq!(
+        backend.set_fan_mode("auto").expect("should set auto"),
+        "auto"
+    );
 }
 
 #[test]
