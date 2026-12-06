@@ -4,7 +4,7 @@
 - **Date:** 2026-11-07
 - **Decision owner:** ZenOmen maintainers
 - **Supersedes:** none
-- **Related:** `.planning/debug/zenomen-modernization-audit.md` § B.1
+- **Related:** Historical pre-release modernization audit (kept out of tracked tree); `docs/testing/WINDOWS_IMPLEMENTATION_AUDIT.md`
 
 ## Context
 

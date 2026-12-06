@@ -2,8 +2,12 @@
 /target
 dist/
 
-# Planning artifacts
+# Planning artifacts (kept strictly local; never tracked or overwritten by git pull)
 .planning/
+.planning/**
+.freebuff/
+.gsd/
+.claude/settings.local.json
 
 # Cargo.lock is deliberately NOT ignored: ZenOmen is an application, not a
 # library. The lockfile is committed so builds are reproducible and so

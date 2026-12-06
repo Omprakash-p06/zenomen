@@ -23,7 +23,8 @@ Before creating a release tag, maintainers must verify the following:
 Ensure the target version is identical in:
 - `Cargo.toml` (`version = "x.y.z"`)
 - `packaging/windows/inno/ZenOmen.iss` (`#define MyAppVersion "x.y.z"`)
-- `packaging/windows/ZenOmen.wxs` (`Version="x.y.z"`)
+- `packaging/windows/wix/ZenOmen.wxs` (`Version="x.y.z"`)
+- `CHANGELOG.md` (`[Unreleased]` promoted to `[x.y.z] - YYYY-MM-DD`)
 
 ### 2.2 Asset Pipeline Verification
 Ensure branding assets are generated from the master 1024×1024 vector SVG without generational downsampling:

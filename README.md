@@ -33,21 +33,53 @@ ZenOmen is written from scratch in Rust and Slint to deliver a fast, responsive,
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/overview.png" alt="ZenOmen Overview Dashboard" width="100%">
+        <br><sub><b>Overview</b> — Telemetry cards, rolling history charts, and process memory footprint</sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/cooling.png" alt="ZenOmen Cooling Control" width="100%">
+        <br><sub><b>Cooling</b> — Dual fan tachometers and verified Auto / Max cooling control</sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/performance.png" alt="ZenOmen Performance Profiles" width="100%">
+        <br><sub><b>Performance</b> — Coordinated system presets and ACPI platform profiles</sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/diagnostics.png" alt="ZenOmen Diagnostics" width="100%">
+        <br><sub><b>Diagnostics</b> — Sensor bindings, service status, and capability transparency</sub>
+      </td>
+    </tr>
+  </table>
+</p>
+
+---
+
 ## Documentation
 
-The authoritative engineering reference is the codebase map in `.planning/codebase/`:
+Engineering governance, release history, architecture references, and validation procedures are maintained in tracked documentation:
 
 | Document | Covers |
 |---|---|
-| [`.planning/codebase/STACK.md`](.planning/codebase/STACK.md) | Languages, dependencies, build profiles, configuration, packaging metadata, CI gates |
-| [`.planning/codebase/INTEGRATIONS.md`](.planning/codebase/INTEGRATIONS.md) | Kernel interfaces, D-Bus, Polkit, HP WMI opcodes, named pipe, SCM, platform capability matrix |
-| [`.planning/codebase/ARCHITECTURE.md`](.planning/codebase/ARCHITECTURE.md) | Process model, threading, data flows, key abstractions, architectural invariants |
-| [`.planning/codebase/STRUCTURE.md`](.planning/codebase/STRUCTURE.md) | Directory layout, module boundaries, key file locations, where to add new code |
-| [`.planning/codebase/CONVENTIONS.md`](.planning/codebase/CONVENTIONS.md) | Naming, error handling, logging, module layering, mock hardware conventions |
-| [`.planning/codebase/TESTING.md`](.planning/codebase/TESTING.md) | Test framework, suite inventory, hardware doubles, coverage gaps |
-| [`.planning/codebase/CONCERNS.md`](.planning/codebase/CONCERNS.md) | Technical debt, known defects, security notes, fragile areas, missing features |
+| [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) / [`GEMINI.md`](GEMINI.md) | Canonical engineering rules, Graphicle workflow, `df -h` storage discipline, global PR policy, and all 322 tests |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history and mandatory pre-merge changelog policy |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contributor workflow, PR checklist, and hardware verification standards |
+| [`docs/decisions/README.md`](docs/decisions/README.md) | Architecture Decision Records (`ADR-001`…`ADR-006`) and ADR authoring template |
+| [`docs/architecture/`](docs/architecture/) | `CROSS_PLATFORM_ARCHITECTURE.md`, `HP_WMI_PROTOCOL.md`, `IPC_SECURITY.md`, `WINDOWS_FUNCTION_CONTRACTS.md` |
+| [`docs/hardware/AUTO_FAN_VALIDATION.md`](docs/hardware/AUTO_FAN_VALIDATION.md) | Physical 8A3D/F.22 auto-fan safety verification and Linux `hp-wmi` analysis |
+| [`docs/installation/`](docs/installation/) | [`LINUX_INSTALLATION.md`](docs/installation/LINUX_INSTALLATION.md) and [`WINDOWS_INSTALLATION.md`](docs/installation/WINDOWS_INSTALLATION.md) |
+| [`docs/release/`](docs/release/) | `1.0.0_RELEASE_AUDIT.md`, `1.0.0_RELEASE_CHECKLIST.md`, `RELEASE_PROCESS.md`, `TROUBLESHOOTING.md` |
+| [`docs/testing/`](docs/testing/) | `HP_BOARD_VALIDATION.md`, `WINDOWS_IMPLEMENTATION_AUDIT.md`, `WINDOWS_TEST_MATRIX.md` |
 
-Long-form material lives in `docs/architecture/` (e.g. `HP_WMI_PROTOCOL.md`, `IPC_SECURITY.md`), `docs/decisions/` (ADR-001…ADR-004), `docs/release/` (installation, troubleshooting, release process), and `docs/testing/` (`HP_BOARD_VALIDATION.md`, `WINDOWS_TEST_MATRIX.md`).
+> [!NOTE]
+> Local `.planning/` directories are strictly gitignored and untracked so `git pull` never affects local planning files.
 
 ### Project Structure
 
@@ -408,28 +440,26 @@ ZenOmen is designed for HP OMEN and Victus gaming laptops. Because HP uses diffe
 
 ## Contributing
 
-We welcome contributions! To maintain stability, safety, and visual polish, all pull requests must follow these standards.
+We welcome contributions! See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) for the complete governance rules. To maintain stability, hardware safety, and visual polish, all pull requests must follow these standards:
 
-### Development Workflow
+### Development Workflow & Global PR Rules
 
-1. Fork and create a topic branch:
+1. Fork and create a topic branch off `main` (never commit directly to `main`):
    ```bash
    git checkout -b feature/my-feature
    ```
-2. Make your changes adhering to existing design tokens (`ui/theme/colors.slint`, `metrics.slint`, `typography.slint`); spacing follows the 4 px grid.
-3. Ensure formatting passes:
+2. Monitor available disk space (`df -h`) before and after downloads, plugins, or builds on constrained devices.
+3. Make your changes adhering to existing design tokens (`ui/theme/colors.slint`, `metrics.slint`, `typography.slint`); spacing follows the 4 px grid.
+4. Ensure formatting, Clippy, and all tests pass:
    ```bash
    cargo fmt --all -- --check
-   ```
-4. Ensure zero Clippy warnings:
-   ```bash
    cargo clippy --all-targets --all-features -- -D warnings
-   ```
-5. Ensure a 100% test pass rate:
-   ```bash
    xvfb-run -a cargo test --all
+   python3 ./scripts/validate-icons.py
    ```
-6. Commit using the conventional commit format:
+5. Update [`CHANGELOG.md`](CHANGELOG.md) under `[Unreleased]` (and add/update an ADR in [`docs/decisions/`](docs/decisions/README.md) if architecture or contracts changed) **before merging any PR into `main`**.
+6. Ensure zero `.planning/` files are staged (`git ls-files .planning` must stay empty).
+7. Commit using the conventional commit format and open a Pull Request using [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
    ```bash
    git commit -m "feat(cooling): add custom fan speed readout label"
    ```
@@ -447,7 +477,7 @@ CI runs the same gates on Ubuntu and Windows, plus `cargo audit` on Linux.
   - Dark mode palette: Obsidian `#0F1115` base, Charcoal `#17191E` cards, Slate `#232730` hover/selection, Gold `#E5A93C` accent.
   - Spacing: 4 px grid increments (`ThemeMetrics`). No arbitrary pixel sizes.
   - Symmetrical layout: control cards must stretch evenly and remain centered within the content area.
-- **Documentation stays in sync**: interface, test-count, or build-requirement changes must update `README.md` and the relevant `.planning/codebase/` document.
+- **Documentation stays in sync**: interface, test-count, or build-requirement changes must update `README.md`, `CHANGELOG.md`, `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`, and relevant `docs/` files.
 
 ---
 
