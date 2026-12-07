@@ -116,6 +116,7 @@ impl From<HardwareControlError> for ServiceError {
             | HardwareControlError::AuthorizationFailed(reason) => Self::Unauthorized { reason },
             HardwareControlError::InvalidParameter(reason)
             | HardwareControlError::UnsupportedMode(reason)
+            | HardwareControlError::AutoRestoreUnavailable(reason)
             | HardwareControlError::ProtocolError(reason) => Self::InvalidRequest { reason },
             HardwareControlError::InterfaceMissing(reason)
             | HardwareControlError::ConnectionFailed(reason) => Self::Unavailable { reason },

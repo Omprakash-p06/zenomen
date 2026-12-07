@@ -7,38 +7,30 @@ use std::time::Duration;
 use crate::hardware::SensorRegistry;
 use crate::service::types::{FanMode, HardwareControlError, PowerProfileStatus, PresetResult};
 
-/// DMI boards whose EC does not resume its automatic fan curve after hp-wmi
-/// hands cooling back.
+/// DMI boards whose EC never resumes its automatic fan curve once the kernel
+/// writes `pwm1_enable=2`.
 ///
-/// Two kernel generations reach the same dead state differently: kernels that
-/// map the board to Victus S parameters end the `pwm1_enable=2` write with the
-/// `0x2E {0x00, 0x00}` automatic-level sentinel, while kernels that do not map
-/// it only clear Max Fan (`0x27=0`). Either way this EC needs its thermal
-/// profile re-applied before the curve drives the fans again (the `8A3D / F.22`
-/// invariant in AGENTS.md, `docs/hardware/AUTO_FAN_VALIDATION.md` §4).
+/// Verified on `8A3D / F.22` (Ubuntu kernel `7.0.0-44`): writing `2` drops both
+/// tachometers to 0 RPM and the curve does not return at 85–92 °C. No userspace
+/// action recovered it — re-applying the active ACPI thermal profile, sweeping
+/// `cool`/`quiet`/`balanced`/`performance`, retrying `max -> auto`, and
+/// reloading `hp_wmi` all left the fans stopped. Only `pwm1_enable=0` (Max Fan)
+/// spins them again, and only a reboot restores automatic control.
 ///
-/// Userspace cannot send WMI commands, so the validated Windows restore
-/// (`0x27=0 -> 0x10 -> 0x1A`) is reachable here only through
-/// `platform_profile`, whose kernel handler issues the thermal-profile write.
+/// Linux userspace cannot send WMI opcodes, so the validated Windows restore
+/// (`0x27=0 -> 0x10=120 -> 0x1A`) is unreachable here. Writing the auto mode
+/// therefore latches this EC off, so the backend refuses to perform it.
 ///
 /// Mirrors `victus_s::EC_THERMAL_PROFILE_BOARDS` on the Windows path.
-const EC_THERMAL_PROFILE_BOARDS: &[&str] = &["8A3D"];
+const EC_AUTO_LATCH_BOARDS: &[&str] = &["8A3D"];
 
-/// Time the EC needs to act on a re-applied thermal profile before the
-/// tachometers are worth sampling.
-const AUTO_CURVE_SETTLE: Duration = Duration::from_millis(500);
-/// Poll cadence while waiting for the EC curve to drive a tachometer.
-const AUTO_CURVE_POLL: Duration = Duration::from_millis(250);
-/// Poll attempts, bounding the observation window to ~2 s.
-const AUTO_CURVE_POLLS: usize = 8;
-/// CPU package temperature at or above which a stopped fan means the curve is
-/// stalled rather than parked.
+/// CPU package temperature at or above which stopped fans mean a latched curve
+/// rather than idle parking.
 ///
-/// The EC legitimately stops the fans while the machine is cool
-/// (`docs/hardware/AUTO_FAN_VALIDATION.md` §3.2), and the validation runbook
-/// requires the curve to resume well before 70 °C (§5.2). 50 °C keeps a safety
-/// margin without claiming the EC's undocumented activation threshold.
-const AUTO_CURVE_STALL_TEMP_C: f32 = 50.0;
+/// The validation runbook requires a healthy curve to resume well before 70 °C
+/// (`docs/hardware/AUTO_FAN_VALIDATION.md` §5.2), so this does not race the EC's
+/// undocumented activation threshold.
+const EC_CURVE_STALL_TEMP_C: f32 = 70.0;
 
 /// Verified write helper with exponential backoff retry.
 /// Writes `target` to `path`, sleeps `initial_delay`, and checks read-back.
@@ -217,14 +209,13 @@ impl HardwareBackend {
             .filter(|name| !name.is_empty())
     }
 
-    /// `true` when this board's EC stalls on hp-wmi's `0x2E {0,0}` auto write
-    /// and needs its EC thermal profile re-applied before the curve resumes.
+    /// `true` when writing `pwm1_enable=2` latches this board's EC fan curve off.
     ///
-    /// Fails closed: an unreadable DMI tree reports `false`, so unlisted boards
-    /// keep plain `pwm1_enable` semantics.
-    fn requires_thermal_profile_rearm(&self) -> bool {
+    /// Fails open: an unreadable DMI tree reports `false`, so unlisted boards
+    /// keep plain `pwm1_enable` semantics rather than losing fan control.
+    fn ec_auto_write_latches(&self) -> bool {
         self.board_name()
-            .is_some_and(|board| EC_THERMAL_PROFILE_BOARDS.contains(&board.as_str()))
+            .is_some_and(|board| EC_AUTO_LATCH_BOARDS.contains(&board.as_str()))
     }
 
     /// `true` when a tachometer interface exists and every fan reports 0 RPM.
@@ -251,87 +242,10 @@ impl HardwareBackend {
         self.fans_report_stopped()
             && self
                 .cpu_temp_celsius()
-                .is_some_and(|temp| temp >= AUTO_CURVE_STALL_TEMP_C)
+                .is_some_and(|temp| temp >= EC_CURVE_STALL_TEMP_C)
     }
 
-    /// Re-apply the active ACPI thermal profile to re-arm the EC fan curve.
-    ///
-    /// The value written is the one already active, so no thermal or power
-    /// setting changes; the write exists purely to make the kernel program the
-    /// EC thermal profile again. Kernels that map this board to Victus S run
-    /// `0x10` + `0x1A` (the validated Windows step); kernels that do not map it
-    /// run the generic thermal-profile write (`0x4C`). Neither emits
-    /// `0x2E {0,0}`.
-    fn reapply_thermal_profile(&self) -> Result<(), HardwareControlError> {
-        let profile = self.get_power_profile()?;
-        let path = self.resolve_path("sys/firmware/acpi/platform_profile");
-        fs::write(&path, &profile).map_err(|e| {
-            HardwareControlError::IoError(format!("Write to {} failed: {e}", path.display()))
-        })?;
-        tracing::info!(
-            profile = %profile,
-            "Re-applied the ACPI thermal profile to re-arm the EC fan curve"
-        );
-        Ok(())
-    }
-
-    /// Wait for the EC curve to actually drive the fans after an auto restore.
-    ///
-    /// Returns `Ok` as soon as any tachometer reports a non-zero speed, and
-    /// when the fans are stopped while the machine is cool: the EC parks them
-    /// at idle by design. Stopped fans with a hot CPU are a stalled curve, and
-    /// that is never reported as a successful restore.
-    fn wait_for_fan_curve(&self) -> Result<(), HardwareControlError> {
-        for _ in 0..AUTO_CURVE_POLLS {
-            let rpms = self.get_fan_rpms();
-            if rpms.is_empty() || rpms.iter().any(|rpm| *rpm > 0) {
-                // No tachometer to judge by, or the curve is driving a fan.
-                return Ok(());
-            }
-            if !self.auto_curve_stalled() {
-                return Ok(());
-            }
-            std::thread::sleep(AUTO_CURVE_POLL);
-        }
-
-        Err(HardwareControlError::VerificationFailed {
-            target: "auto".to_string(),
-            actual: "fans report 0 RPM with the CPU above 50 °C: the EC did not \
-                     resume its automatic curve"
-                .to_string(),
-            retries: AUTO_CURVE_POLLS,
-        })
-    }
-
-    /// Hand cooling back to the EC and prove that it took over.
-    ///
-    /// `mode_written` is `true` when this call wrote `pwm1_enable`, i.e. when
-    /// the kernel just sent the `0x2E {0,0}` sentinel that stalls this board.
-    /// The re-arm must then run unconditionally: fans are still coasting down
-    /// from the previous override, so the stall is not observable yet.
-    fn restore_auto_fan_curve(&self, mode_written: bool) -> Result<(), HardwareControlError> {
-        let rearm_required = mode_written || self.auto_curve_stalled();
-        let mut rearm_error = None;
-
-        if rearm_required {
-            if let Err(e) = self.reapply_thermal_profile() {
-                tracing::warn!(
-                    error = %e,
-                    "Could not re-apply the thermal profile; relying on tachometer verification"
-                );
-                rearm_error = Some(e);
-            }
-            std::thread::sleep(AUTO_CURVE_SETTLE);
-        }
-
-        match self.wait_for_fan_curve() {
-            Ok(()) => Ok(()),
-            // A stalled fan is the real failure; a failed re-arm explains why.
-            Err(stall) => Err(rearm_error.unwrap_or(stall)),
-        }
-    }
-
-    /// Set fan mode with verification.
+    /// Set fan mode with read-back verification.
     /// Strictly supports "auto" and "max" in v1.
     pub fn set_fan_mode(&self, mode_str: &str) -> Result<String, HardwareControlError> {
         let target_mode = FanMode::parse_requested(mode_str)?;
@@ -343,23 +257,41 @@ impl HardwareBackend {
 
         let path = self.find_fan_control_path()?;
 
-        // Writing `pwm1_enable` is not free: hp-wmi re-runs the full fan
-        // sequence on every write, including the `0x2E {0,0}` sentinel that
-        // stalls the EC on affected boards. An already-active `auto` has
-        // nothing to change and must not be written again.
+        // A redundant write is not free: hp-wmi re-runs its whole fan sequence,
+        // so an already-active mode must be left alone.
         let already_active = self
             .get_fan_mode()
             .ok()
             .is_some_and(|current| current == target_mode);
-        let auto_already_active = already_active && target_mode == FanMode::Auto;
 
-        if !auto_already_active {
-            write_and_verify(&path, sysfs_val, 3, Duration::from_millis(50))?;
+        if already_active {
+            // Honest read-back: auto can be active while the EC curve is off,
+            // e.g. if the mode was written before this guard existed.
+            if target_mode == FanMode::Auto && self.auto_curve_stalled() {
+                return Err(HardwareControlError::AutoRestoreUnavailable(
+                    "automatic fan control is selected but the EC curve is off \
+                     while the CPU is hot. Reboot to restore it"
+                        .to_string(),
+                ));
+            }
+            return Ok(self.get_fan_mode()?.as_str().to_string());
         }
 
-        if target_mode == FanMode::Auto && self.requires_thermal_profile_rearm() {
-            self.restore_auto_fan_curve(!auto_already_active)?;
+        // Never hand cooling back to an EC that latches off on this write. The
+        // write reads back as auto while the fans stay stopped at every
+        // temperature, so it would trade working Max Fan cooling for silent
+        // 0 RPM until the next reboot.
+        if target_mode == FanMode::Auto && self.ec_auto_write_latches() {
+            tracing::warn!("refusing pwm1_enable=2: it latches this board's EC fan curve off");
+            return Err(HardwareControlError::AutoRestoreUnavailable(
+                "this board's EC stays off after the kernel writes the automatic \
+                 fan mode, and nothing in userspace restarts it. Cooling stays at \
+                 maximum; reboot to return to automatic fan control"
+                    .to_string(),
+            ));
         }
+
+        write_and_verify(&path, sysfs_val, 3, Duration::from_millis(50))?;
 
         // Re-read confirmed mode
         let confirmed = self.get_fan_mode()?;

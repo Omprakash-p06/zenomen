@@ -212,56 +212,48 @@ fn test_mock_backend_fan_control() {
 }
 
 #[test]
-fn test_auto_restore_rearms_ec_profile_on_stall_board() {
-    let mock = MockSysfs::new("fan_stall_rearm");
+fn test_auto_restore_refused_on_latch_board() {
+    let mock = MockSysfs::new("fan_latch_refused");
     mock.set_board_name("8A3D");
     let backend = mock.backend();
 
-    // The mock's platform_profile carries a trailing newline; the re-arm writes
-    // the active value back without it, which proves the write reached sysfs.
-    assert_eq!(
-        fs::read_to_string(mock.platform_profile_path()).unwrap(),
-        "balanced\n"
+    assert_eq!(backend.set_fan_mode("max").expect("should set max"), "max");
+
+    // Writing `pwm1_enable=2` on this board reads back as auto while the EC
+    // stops the fans at every temperature, so the backend must not do it.
+    let err = backend
+        .set_fan_mode("auto")
+        .expect_err("auto must be refused rather than latching the EC off");
+    assert!(
+        matches!(err, HardwareControlError::AutoRestoreUnavailable(_)),
+        "unexpected error: {err:?}"
     );
 
-    assert_eq!(backend.set_fan_mode("max").expect("should set max"), "max");
-    assert_eq!(
-        backend.set_fan_mode("auto").expect("should set auto"),
-        "auto"
-    );
+    // Cooling stays where it was, and the thermal profile is left alone.
+    assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Max);
     assert_eq!(
         fs::read_to_string(mock.platform_profile_path()).unwrap(),
-        "balanced",
-        "auto restore must re-apply the active thermal profile to re-arm the EC curve"
+        "balanced\n",
+        "a refused restore must not touch the thermal profile"
     );
-    assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Auto);
 }
 
 #[test]
-fn test_auto_restore_reports_zero_rpm_stall_instead_of_success() {
-    let mock = MockSysfs::new("fan_stall_zero");
+fn test_auto_restore_reports_latched_curve_when_hot() {
+    let mock = MockSysfs::new("fan_latch_hot");
     mock.set_board_name("8A3D");
+    // The mode already reads auto while the EC curve is off and the CPU is hot:
+    // this is the state a pre-guard write leaves behind.
     mock.set_fan_rpms(0, 0);
-    mock.set_cpu_temp_millidegrees(62_000);
+    mock.set_cpu_temp_millidegrees(75_000);
     let backend = mock.backend();
 
     let err = backend
         .set_fan_mode("auto")
-        .expect_err("a stalled EC must not be reported as a successful restore");
-    match err {
-        HardwareControlError::VerificationFailed { ref actual, .. } => {
-            assert!(actual.contains("0 RPM"), "unexpected detail: {actual}");
-        }
-        other => panic!("expected VerificationFailed, got {other:?}"),
-    }
-
-    // The mode byte still claims auto: it is the tachometers, not the mode,
-    // that expose the stall. The re-arm ran even though nothing was written.
-    assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Auto);
-    assert_eq!(
-        fs::read_to_string(mock.platform_profile_path()).unwrap(),
-        "balanced",
-        "an already-stalled EC must be re-armed on an auto request"
+        .expect_err("a latched curve must not be reported as healthy auto");
+    assert!(
+        matches!(err, HardwareControlError::AutoRestoreUnavailable(_)),
+        "unexpected error: {err:?}"
     );
 }
 
@@ -273,31 +265,25 @@ fn test_auto_restore_accepts_parked_fans_while_cool() {
     mock.set_cpu_temp_millidegrees(36_000);
     let backend = mock.backend();
 
-    // The EC parks the fans at idle by design; zeros are not a stall here, and
-    // a healthy restore must not be reported as failed.
+    // The EC parks the fans at idle by design; zeros are not a latch here.
     assert_eq!(
         backend.set_fan_mode("auto").expect("should set auto"),
         "auto"
-    );
-    // Nothing needed re-arming, so the thermal profile is untouched.
-    assert_eq!(
-        fs::read_to_string(mock.platform_profile_path()).unwrap(),
-        "balanced\n"
     );
 }
 
 #[test]
-fn test_auto_restore_does_not_fault_unlisted_boards_reporting_zero_rpm() {
-    let mock = MockSysfs::new("fan_zero_unlisted");
-    mock.set_fan_rpms(0, 0);
+fn test_auto_restore_allows_unlisted_boards() {
+    let mock = MockSysfs::new("fan_unlisted");
     let backend = mock.backend();
 
-    // No DMI board name: parked fans are not this bug, so the mode read-back
-    // stays the contract.
+    // No DMI board name: plain `pwm1_enable` semantics, so max -> auto works.
+    assert_eq!(backend.set_fan_mode("max").expect("should set max"), "max");
     assert_eq!(
         backend.set_fan_mode("auto").expect("should set auto"),
         "auto"
     );
+    assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Auto);
 }
 
 #[test]

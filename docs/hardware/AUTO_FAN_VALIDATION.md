@@ -105,30 +105,26 @@ Linux userspace cannot issue WMI opcodes, and the kernel `hp-wmi` driver owns th
 | Yes (upstream `hp_wmi_feature_boards`) | `0x10` + `0x27=0` + `0x2E {0,0}` (§4.1) | `0x10` + `0x1A` |
 | No (e.g. Ubuntu `7.0.0-44`, whose board table omits `8A3D`) | `0x27=0` only | generic thermal-profile write (`0x4C`) |
 
-Both variants leave this EC without a re-armed curve, and neither exposes a way to send `0x1A` directly. `src/service/backend.rs` therefore uses the one lever the kernel does expose:
+Both variants leave this EC without a re-armed curve, and neither exposes a way to send `0x1A` directly. `src/service/backend.rs` therefore does the only safe thing left:
 
 ```text
-Step 1: Mode read-back first
-        If pwm1_enable already reads 2, no write is issued — a redundant write
-        would re-run the kernel's hand-back sequence (including 0x2E {0,0} on
-        kernels that map the board) and re-stall the EC.
+Step 1: Refuse the auto write on this board
+        Writing pwm1_enable=2 reads back as 2, but the EC curve stays off.
+        src/service/backend.rs checks the DMI board name first and returns
+        AutoRestoreUnavailable instead of writing. An already-active auto is a
+        no-op, so a machine that booted in auto is never touched.
 
-Step 2: Re-apply the active ACPI thermal profile
-        Write the currently active value back to
-        /sys/firmware/acpi/platform_profile. No thermal or power setting
-        changes; the write exists to make the kernel programme the EC thermal
-        profile again, and it never emits 0x2E {0,0}.
-
-Step 3: Verify the curve actually took over
-        Poll fan*_input for ~2 s. Spinning fans pass. Stopped fans pass only
-        while the CPU package is below 50 °C, where the EC legitimately parks
-        them (§3.2). Stopped fans above 50 °C are reported as a failed restore
-        instead of a successful one.
+Step 2: Report a latched curve honestly
+        If the mode already reads auto while every tachometer is 0 RPM and the
+        CPU package is at or above 70 °C, the app reports AutoRestoreUnavailable
+        ("reboot to restore it") instead of claiming healthy automatic control.
 ```
 
-This path is limited to board `8A3D`; unlisted boards keep plain `pwm1_enable` semantics, and an unreadable DMI tree fails closed to the same behaviour. Whether the thermal-profile write is sufficient to re-arm the curve on the older generic path is an open physical question: §5 Stage 3 is the test that settles it, and a negative result means the driver needs `8A3D` added to its Victus S fan and thermal-profile tables rather than another userspace workaround.
+Cooling stays on the last working setting (Max Fan) rather than being traded for silent 0 RPM. This is limited to board `8A3D`; unlisted boards keep plain `pwm1_enable` semantics, and an unreadable DMI tree fails open to the same behaviour. The real fix belongs in the kernel driver: `8A3D` needs correct Victus S fan and thermal-profile tables so that `pwm1_enable=2` sends the validated restore sequence.
 
-**Observed 2026-12-06** (`Victus 15-fb0xxx`, `8A3D`, BIOS `F.22`, Ubuntu kernel `7.0.0-44` — the generic row above): a direct max → auto transition left the fans spinning throughout, peaking at ~4529 / ~4178 RPM and settling to ~3200 / ~2700 RPM at 52–57 °C. The thermal-profile re-arm produced no measurable change because the curve had already resumed, so the reported 0 RPM stall did **not** reproduce on this kernel. The service change therefore stands as a hardening and honesty measure — it stops the daemon from reporting a stalled curve as healthy and avoids the redundant write — not as a confirmed cure for a stall this run could not produce.
+**Observed 2026-12-07** (`Victus 15-fb0xxx`, `8A3D`, BIOS `F.22`, Ubuntu kernel `7.0.0-44` — the generic row above): a direct max → auto transition is a one-way trip. `pwm1_enable` reads back as 2 within 5 ms, the tachometers fall to 0 RPM within ~6 s, and they stay there under load — 76 °C, 85 °C, 89 °C and 92 °C all read 0 RPM. No userspace action recovered the curve: re-applying the active ACPI thermal profile, writing `0 -> 2`, `1 -> 2`, `max -> profile -> auto`, sweeping `cool`/`quiet`/`balanced`/`performance`, and reloading `hp_wmi` (including a write after reload) all left the fans stopped. Only `pwm1_enable=0` (Max Fan) spins them again; only a reboot restores automatic control.
+
+The earlier **2026-12-06** run that reported "fans kept spinning" was measuring the coast-down: its auto phase sampled for 8 s, shorter than the ~6 s the fans take to stop, and applied no thermal load, so spinning fans still coasting down from Max Fan were misread as a resumed curve. With the fans already at 0 and real CPU load, the stall reproduces every time.
 
 ---
 
