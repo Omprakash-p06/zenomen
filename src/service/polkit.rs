@@ -1,6 +1,7 @@
 //! Polkit authorization verification over system D-Bus.
 
 use std::collections::HashMap;
+use std::time::Duration;
 use zbus::Connection;
 use zbus::zvariant::Value;
 
@@ -8,6 +9,15 @@ use crate::service::types::HardwareControlError;
 
 /// Action ID defined in `data/polkit/com.zenomen.hardware.policy`.
 pub const POLKIT_ACTION_CONTROL: &str = "com.zenomen.hardware.control";
+
+/// Upper bound on a `CheckAuthorization` reply.
+///
+/// With `allow_user_interaction` set, polkit waits for an authentication agent
+/// dialog. On a session without a working agent the reply never arrives, and an
+/// unbounded wait wedges the privileged method (and the caller's D-Bus call)
+/// forever. Bounded below the GUI's 30 s action timeout so the real error is
+/// what the user sees.
+const POLKIT_REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Result from polkit `CheckAuthorization` call: (is_authorized, is_challenge, details).
 #[derive(Debug, Clone)]
@@ -39,15 +49,33 @@ impl PolkitVerifier {
         let flags: u32 = if allow_user_interaction { 1 } else { 0 };
         let cancellation_id = "";
 
-        let reply = connection
-            .call_method(
-                Some("org.freedesktop.PolicyKit1"),
-                "/org/freedesktop/PolicyKit1/Authority",
-                Some("org.freedesktop.PolicyKit1.Authority"),
-                "CheckAuthorization",
-                &(subject, action_id, action_details, flags, cancellation_id),
-            )
+        let call = async {
+            let reply = connection
+                .call_method(
+                    Some("org.freedesktop.PolicyKit1"),
+                    "/org/freedesktop/PolicyKit1/Authority",
+                    Some("org.freedesktop.PolicyKit1.Authority"),
+                    "CheckAuthorization",
+                    &(subject, action_id, action_details, flags, cancellation_id),
+                )
+                .await;
+            Some(reply)
+        };
+
+        let deadline = async {
+            async_io::Timer::after(POLKIT_REPLY_TIMEOUT).await;
+            None
+        };
+
+        let reply = futures_lite::future::or(call, deadline)
             .await
+            .ok_or_else(|| {
+                HardwareControlError::PolkitDenied(format!(
+                    "PolicyKit did not answer within {}s; an authentication agent \
+                     prompt was not answered",
+                    POLKIT_REPLY_TIMEOUT.as_secs()
+                ))
+            })?
             .map_err(|e| {
                 HardwareControlError::PolkitDenied(format!(
                     "Failed to query PolicyKit1 Authority: {e}"

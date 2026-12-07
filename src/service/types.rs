@@ -249,6 +249,13 @@ pub enum HardwareControlError {
     #[error("Unsupported mode: {0}")]
     UnsupportedMode(String),
 
+    /// The EC cannot be returned to automatic fan control without a reboot.
+    ///
+    /// Distinct from `UnsupportedMode`: the mode exists on this platform, but
+    /// reaching it would leave the cooling curve off.
+    #[error("Automatic fan control unavailable: {0}")]
+    AutoRestoreUnavailable(String),
+
     #[error("Polkit authorization denied: {0}")]
     PolkitDenied(String),
 
@@ -283,6 +290,9 @@ impl From<HardwareControlError> for zbus::fdo::Error {
             HardwareControlError::InvalidParameter(msg)
             | HardwareControlError::ProtocolError(msg) => zbus::fdo::Error::InvalidArgs(msg),
             HardwareControlError::UnsupportedMode(msg) => zbus::fdo::Error::NotSupported(msg),
+            HardwareControlError::AutoRestoreUnavailable(msg) => {
+                zbus::fdo::Error::NotSupported(msg)
+            }
             HardwareControlError::InterfaceMissing(msg) => zbus::fdo::Error::FileNotFound(msg),
             HardwareControlError::VerificationFailed { .. }
             | HardwareControlError::IoError(_)
