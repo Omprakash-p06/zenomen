@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use schema::{
     AppConfig, DEFAULT_POLLING_INTERVAL_MS, GeneralConfig, MAX_POLLING_INTERVAL_MS,
-    MIN_POLLING_INTERVAL_MS, TelemetryConfig,
+    MIN_POLLING_INTERVAL_MS, TelemetryConfig, UpdatesConfig,
 };
 
 /// Standard ProjectDirs helper for ZenOmen user paths (IN-02).

@@ -90,11 +90,11 @@ These Pull Request and branching rules apply **globally across the entire ZenOme
 
 ---
 
-## 6. Complete Test Suite & Verification Reference (322 Tests)
+## 6. Complete Test Suite & Verification Reference (326 Tests)
 
-ZenOmen contains **322 automated tests**: **84 unit tests** in `src/` and **238 integration tests** across **19 suites** in `tests/`. All local and CI verification gates must pass before merging any PR.
+ZenOmen contains **326 automated tests**: **84 unit tests** in `src/` and **242 integration tests** across **19 suites** in `tests/`. All local and CI verification gates must pass before merging any PR.
 
-### 6.1 Integration Test Suites (`tests/` — 238 Tests Total)
+### 6.1 Integration Test Suites (`tests/` — 242 Tests Total)
 
 | Test Suite File | Count | OS Scope | What It Defines & Verifies |
 |---|---:|---|---|
@@ -104,7 +104,7 @@ ZenOmen contains **322 automated tests**: **84 unit tests** in `src/` and **238 
 | [`tests/desktop_integration_tests.rs`](tests/desktop_integration_tests.rs) | 12 | Cross-platform | XDG autostart toggle & preservation of custom lines, D-Bus single-instance dispatch, StatusNotifierItem & DBusMenu layout/events, icon asset validation, GitHub releases URL safety, Windows path/autostart escaping |
 | [`tests/diagnostics_tests.rs`](tests/diagnostics_tests.rs) | 2 | Cross-platform | `DiagnosticsReport` collection against mock sysfs roots and live host safety (zero panics) |
 | [`tests/fan_control_tests.rs`](tests/fan_control_tests.rs) | 5 | Cross-platform | Fan mode state transitions, in-flight `pending-fan-mode` tracking, failed verification clearing, service status transitions, offline daemon handling |
-| [`tests/hardware_service_tests.rs`](tests/hardware_service_tests.rs) | 9 | Cross-platform | `FanMode` parsing, `write_and_verify` retry/mismatch/IO errors, mock backend fan/power mutations, combined presets (full & partial success), polkit/dbus/systemd/desktop asset existence |
+| [`tests/hardware_service_tests.rs`](tests/hardware_service_tests.rs) | 14 | Cross-platform | `FanMode` parsing, `write_and_verify` retry/mismatch/IO errors, mock backend fan/power mutations, combined presets (full & partial success), 8A3D auto-restore thermal-profile re-arm and tachometer verification, polkit/dbus/systemd/desktop asset existence |
 | [`tests/linux_gpu_tests.rs`](tests/linux_gpu_tests.rs) | 7 | `target_os = "linux"` | DRM `card*` primary filtering, dynamic DRM multi-GPU enumeration, `nvidia-smi` CSV parsing, async `NvidiaSampler` caching, missing/failing tool handling, 3-second stale sample expiration |
 | [`tests/linux_procfs_tests.rs`](tests/linux_procfs_tests.rs) | 4 | `target_os = "linux"` | `/proc/stat` jiffies delta calculation, `/proc/meminfo` `MemAvailable` math, `/proc/cpuinfo` model extraction, live `LinuxHardwareProvider` sampling |
 | [`tests/logging_tests.rs`](tests/logging_tests.rs) | 1 | `not(target_os = "windows")` | Non-blocking rotating file log delivery and double-init idempotency |

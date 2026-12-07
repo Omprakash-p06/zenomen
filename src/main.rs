@@ -318,6 +318,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(notice) = corrupt_notice {
         app.handle_event(zenomen::core::AppEvent::ConfigCorrupted(notice));
     }
+    let check_for_updates = config.updates.check_for_updates;
     app.handle_event(zenomen::core::AppEvent::ConfigLoaded(config));
     log_benchmark("warm-dashboard");
 
@@ -335,6 +336,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn monitoring worker on dedicated background thread
     let worker = spawn_monitoring_worker(provider, event_sender, commands);
+
+    // Ask GitHub Releases once at startup when the user allows it. The worker
+    // runs the request on its own thread, so the first frame is never delayed.
+    if check_for_updates {
+        let _ = command_sender.try_send(zenomen::core::AppCommand::CheckForUpdates);
+    }
 
     // 5. Run event loop (start minimized or visible)
     if start_minimized {

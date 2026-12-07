@@ -16,6 +16,7 @@ pub mod rgb;
 pub mod service;
 #[cfg(feature = "ui")]
 pub mod ui;
+pub mod update;
 
 #[cfg(feature = "ui")]
 slint::include_modules!();

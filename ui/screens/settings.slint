@@ -44,9 +44,13 @@ component ToggleSwitch inherits Rectangle {
 }
 
 export component Settings inherits Rectangle {
-    in property <string> app-version: "1.0.0";
+    in property <string> app-version: "1.0.1";
     /// `mock` in testing; `linux` when running with real Linux provider.
     in property <string> provider-mode: "linux";
+    /// Human-readable result of the last GitHub Releases check.
+    in property <string> update-status: "Not checked yet";
+    /// True only when GitHub confirmed a newer release.
+    in property <bool> update-available: false;
     in property <string> theme-name: "Dark";
     in-out property <int> history-window: 120;
     in-out property <int> polling-interval-ms: 1000;
@@ -61,6 +65,7 @@ export component Settings inherits Rectangle {
     callback close-to-tray-toggled(bool);
     callback autostart-toggled(bool);
     callback open-releases-page();
+    callback check-for-updates();
 
     background: transparent;
 
@@ -559,7 +564,7 @@ export component Settings inherits Rectangle {
                         border-radius: 4px;
 
                         Text {
-                            text: "Check for updates";
+                            text: root.update-available ? "Open release page" : "Check for updates";
                             color: ThemeColors.gold;
                             font-family: ThemeTypography.font-prose;
                             font-size: ThemeTypography.label;
@@ -570,9 +575,22 @@ export component Settings inherits Rectangle {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.open-releases-page();
+                                if root.update-available {
+                                    root.open-releases-page();
+                                } else {
+                                    root.check-for-updates();
+                                }
                             }
                         }
+                    }
+
+                    Text {
+                        text: root.update-status;
+                        color: root.update-available ? ThemeColors.gold : ThemeColors.text-secondary;
+                        font-family: ThemeTypography.font-prose;
+                        font-size: ThemeTypography.body;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }

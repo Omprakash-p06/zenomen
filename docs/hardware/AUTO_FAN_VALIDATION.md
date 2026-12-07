@@ -96,6 +96,40 @@ Step 4: Strict Prohibition
 
 This sequence has been physically validated on board 8A3D with BIOS F.22. It reliably returns fan management to the firmware, allowing fans to stop at idle if cool, and spin up promptly as temperatures rise.
 
+### 4.4 ZenOmen's Linux Restoration Path
+
+Linux userspace cannot issue WMI opcodes, and the kernel `hp-wmi` driver owns the fan interface, so the sequence above is **not ported**. Which kernel sequence runs depends on whether the running driver maps the board to Victus S parameters:
+
+| Kernel maps `8A3D` to Victus S | `pwm1_enable=2` sends | `platform_profile` write sends |
+|---|---|---|
+| Yes (upstream `hp_wmi_feature_boards`) | `0x10` + `0x27=0` + `0x2E {0,0}` (§4.1) | `0x10` + `0x1A` |
+| No (e.g. Ubuntu `7.0.0-44`, whose board table omits `8A3D`) | `0x27=0` only | generic thermal-profile write (`0x4C`) |
+
+Both variants leave this EC without a re-armed curve, and neither exposes a way to send `0x1A` directly. `src/service/backend.rs` therefore uses the one lever the kernel does expose:
+
+```text
+Step 1: Mode read-back first
+        If pwm1_enable already reads 2, no write is issued — a redundant write
+        would re-run the kernel's hand-back sequence (including 0x2E {0,0} on
+        kernels that map the board) and re-stall the EC.
+
+Step 2: Re-apply the active ACPI thermal profile
+        Write the currently active value back to
+        /sys/firmware/acpi/platform_profile. No thermal or power setting
+        changes; the write exists to make the kernel programme the EC thermal
+        profile again, and it never emits 0x2E {0,0}.
+
+Step 3: Verify the curve actually took over
+        Poll fan*_input for ~2 s. Spinning fans pass. Stopped fans pass only
+        while the CPU package is below 50 °C, where the EC legitimately parks
+        them (§3.2). Stopped fans above 50 °C are reported as a failed restore
+        instead of a successful one.
+```
+
+This path is limited to board `8A3D`; unlisted boards keep plain `pwm1_enable` semantics, and an unreadable DMI tree fails closed to the same behaviour. Whether the thermal-profile write is sufficient to re-arm the curve on the older generic path is an open physical question: §5 Stage 3 is the test that settles it, and a negative result means the driver needs `8A3D` added to its Victus S fan and thermal-profile tables rather than another userspace workaround.
+
+**Observed 2026-12-06** (`Victus 15-fb0xxx`, `8A3D`, BIOS `F.22`, Ubuntu kernel `7.0.0-44` — the generic row above): a direct max → auto transition left the fans spinning throughout, peaking at ~4529 / ~4178 RPM and settling to ~3200 / ~2700 RPM at 52–57 °C. The thermal-profile re-arm produced no measurable change because the curve had already resumed, so the reported 0 RPM stall did **not** reproduce on this kernel. The service change therefore stands as a hardening and honesty measure — it stops the daemon from reporting a stalled curve as healthy and avoids the redundant write — not as a confirmed cure for a stall this run could not produce.
+
 ---
 
 ## 5. Standardized Physical Validation Procedure
@@ -149,5 +183,6 @@ For each test run, log the following telemetry stream at 1-second intervals:
 1. **Passive zero-RPM at idle is normal and desirable** on 8A3D/F.22. Do not treat 0 RPM at <40°C as a bug.
 2. **Never claim unverified thresholds** in documentation or UI.
 3. **Preserve the validated 8A3D restoration sequence** in the Windows service backend.
-4. **On Linux**, users must rely on the upstream kernel driver interface. If running on 8A3D under Linux, document that issuing raw `0x2E {0,0}` can stall the EC, and provide the safe reset workaround.
+4. **On Linux**, userspace cannot send WMI opcodes, and a kernel that maps the board to Victus S issues `0x2E {0,0}` itself on a `pwm1_enable=2` write. The service therefore avoids redundant `pwm1_enable` writes, re-applies the active ACPI thermal profile (the reachable equivalent of `0x1A`) after an auto restore on `8A3D`, and rejects a restore whose tachometers stay at 0 RPM above 50 °C. See §4.4.
 5. **Fail closed on unknown hardware.** If a motherboard ID does not match the validated registry, do not issue write commands.
+6. **Do not claim success from a mode byte.** `pwm1_enable` answering `2` says what was requested, not what the EC is doing; cooling health is only proven by tachometer data (and, for a restored curve, by that data under thermal demand).

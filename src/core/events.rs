@@ -73,6 +73,8 @@ pub enum AppCommand {
     Navigate(ScreenId),
     /// The user asked for a sample now instead of waiting for the next tick.
     RefreshTelemetry,
+    /// Check GitHub Releases for a newer version (manual or startup check).
+    CheckForUpdates,
     /// The user changed how many samples the charts keep (MON-11).
     SetHistoryWindow(usize),
     /// Request to change the fan mode ("auto", "max").
@@ -156,4 +158,6 @@ pub enum AppEvent {
     MemoryTelemetryUpdated(crate::hardware::ZenomenMemoryTelemetry),
     /// Display refresh rate detected or changed (in Hz, e.g. 60 or 144).
     DisplayRefreshRateChanged(Option<u32>),
+    /// GitHub Releases update check progressed or finished.
+    UpdateStatusChanged(crate::update::UpdateStatus),
 }

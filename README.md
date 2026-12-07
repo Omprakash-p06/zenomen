@@ -68,7 +68,7 @@ Engineering governance, release history, architecture references, and validation
 
 | Document | Covers |
 |---|---|
-| [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) / [`GEMINI.md`](GEMINI.md) | Canonical engineering rules, Graphicle workflow, `df -h` storage discipline, global PR policy, and all 322 tests |
+| [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) / [`GEMINI.md`](GEMINI.md) | Canonical engineering rules, Graphicle workflow, `df -h` storage discipline, global PR policy, and all 326 tests |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and mandatory pre-merge changelog policy |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contributor workflow, PR checklist, and hardware verification standards |
 | [`docs/decisions/README.md`](docs/decisions/README.md) | Architecture Decision Records (`ADR-001`…`ADR-006`) and ADR authoring template |
@@ -356,7 +356,7 @@ cargo build --release --no-default-features --bin zenomen-hw
 
 ### Running Automated Test Suites
 
-ZenOmen contains **322 tests**: 84 co-located unit tests in `src/` and 238 integration tests across 19 suites in `tests/`. Because GUI tests render surfaces, run the full suite under `xvfb-run` on Linux:
+ZenOmen contains **326 tests**: 84 co-located unit tests in `src/` and 242 integration tests across 19 suites in `tests/`. Because GUI tests render surfaces, run the full suite under `xvfb-run` on Linux:
 
 ```bash
 xvfb-run -a cargo test --all

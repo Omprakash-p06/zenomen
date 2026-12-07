@@ -18,7 +18,7 @@ ZenOmen supports both Linux and Windows 10/11 gaming laptops from HP (OMEN and V
 1. **Fail-Closed Board + BIOS Authorization:**
    - Every Windows hardware mutation must pass `authorize_mutation()` against an explicit `BoardProfile` AND physical `BoardValidation` (matching both Board ID and BIOS version).
    - Unrecognized boards remain read-only for telemetry and reject hardware writes.
-   - Board `8A3D / F.22` explicitly prohibits `0x2E {0,0}` and restores automatic fan control via the validated 3-step sequence (`0x27=0` -> `0x10=120` -> `0x1A`).
+   - Board `8A3D / F.22` explicitly prohibits `0x2E {0,0}` and restores automatic fan control via the validated 3-step sequence (`0x27=0` -> `0x10=120` -> `0x1A`). On Linux, where userspace cannot send WMI opcodes and a kernel that maps the board to Victus S issues `0x2E {0,0}` itself, the service never writes `pwm1_enable` when `auto` is already active, re-applies the active ACPI thermal profile to re-arm the curve, and verifies the tachometers before reporting success.
    - Unreadable EC registers (thermal profile `0x95` on `8A3D`) must report *"Accepted, unverified"* rather than fabricating verification.
 2. **Compliant, Platform-Isolated Packaging:**
    - Pin WiX Toolset to `4.0.6` (MS-RL license) in `.github/workflows/release.yml` and consolidate on `packaging/windows/wix/ZenOmen.wxs`.
