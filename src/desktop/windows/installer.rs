@@ -2,12 +2,13 @@
 
 use crate::desktop::DesktopError;
 
-/// Register the zenomen-hw privileged Windows service in the Service Control Manager.
+/// Register and start the zenomen-hw privileged Windows service in the Service Control Manager.
 pub fn install_hardware_service() -> Result<(), DesktopError> {
     #[cfg(target_os = "windows")]
     {
-        crate::service::windows::lifecycle::register_service()
-            .map_err(|e| DesktopError::Other(format!("Failed to register service in SCM: {e}")))
+        crate::service::windows::lifecycle::register_service().map_err(|e| {
+            DesktopError::Other(format!("Failed to register and start service in SCM: {e}"))
+        })
     }
     #[cfg(not(target_os = "windows"))]
     {

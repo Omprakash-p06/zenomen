@@ -197,7 +197,14 @@ pub fn migrate_openomen_profiles(source_dir: &Path, target_dir: &Path) -> Migrat
         }
     };
 
-    let _ = fs::create_dir_all(target_dir);
+    if let Err(err) = fs::create_dir_all(target_dir) {
+        tracing::warn!(
+            error = %err,
+            path = %target_dir.display(),
+            "could not create target ZenOmen RGB directory"
+        );
+        return report;
+    }
 
     for entry in entries.flatten() {
         let path = entry.path();

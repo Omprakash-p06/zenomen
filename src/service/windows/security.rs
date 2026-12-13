@@ -10,7 +10,11 @@ use windows_sys::Win32::Foundation::HANDLE;
 /// Immediately rejects callers connecting across remote desktop sessions,
 /// SSH terminals, or background secondary service accounts.
 pub fn verify_client_session(
-    #[allow(unused_variables)] pipe: *mut std::ffi::c_void,
+    #[allow(
+        unused_variables,
+        reason = "`pipe` handle is only inspected on #[cfg(windows)]"
+    )]
+    pipe: *mut std::ffi::c_void,
 ) -> Result<(), HardwareControlError> {
     #[cfg(windows)]
     {
@@ -24,6 +28,7 @@ pub fn verify_client_session(
         use windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
         use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
+        // SAFETY: `pipe` is a valid connected named pipe handle for the duration of verification.
         unsafe {
             let mut pipe_session_id = 0u32;
             if GetNamedPipeClientSessionId(pipe as HANDLE, &mut pipe_session_id) == 0 {
@@ -128,6 +133,7 @@ pub fn create_pipe_security_descriptor() -> Option<*mut std::ffi::c_void> {
     let sddl_wide: Vec<u16> = PIPE_SDDL.encode_utf16().chain(std::iter::once(0)).collect();
     let mut p_sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
 
+    // SAFETY: `sddl_wide` is NUL-terminated UTF-16 and `p_sd` receives the allocated Win32 descriptor.
     let success = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl_wide.as_ptr(),

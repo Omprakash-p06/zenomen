@@ -2,7 +2,7 @@
 ; Generates ZenOmen-Setup-x64.exe
 
 #define MyAppName "ZenOmen"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "ZenOmen Contributors"
 #define MyAppURL "https://github.com/Omprakash-p06/zenomen"
 #define MyAppExeName "zenomen.exe"
@@ -83,8 +83,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-; Install and register Windows service if component selected
-Filename: "{app}\{#MyServiceExeName}"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; StatusMsg: "Installing and registering ZenOmen Hardware Service..."; Components: service
+; Install, update, and start Windows service if component selected
+Filename: "{app}\{#MyServiceExeName}"; Parameters: "--install-service"; Flags: runhidden waituntilterminated; StatusMsg: "Installing and starting ZenOmen Hardware Service..."; Components: service
 ; Option to launch GUI after setup completes
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Components: gui
 
@@ -161,6 +161,16 @@ begin
         BroadcastEnvironmentChange();
     end;
   end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  // Stop an already-running ZenOmenHardwareService before Inno Setup checks file locks
+  // or overwrites zenomen-hw.exe during an upgrade.
+  Exec(ExpandConstant('{sys}\net.exe'), 'stop ZenOmenHardwareService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

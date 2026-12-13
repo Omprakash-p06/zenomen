@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
+
 //! ZenOmen — lightweight hardware control center for HP OMEN and Victus laptops.
 //!
 //! Main entry point: manages single-instance enforcement on session D-Bus,
@@ -68,31 +70,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(target_os = "windows")]
     if std::env::args().any(|a| a == "--install-system-integration" || a == "--install-service") {
-        match zenomen::desktop::windows::install_hardware_service() {
-            Ok(()) => {
-                println!("ZenOmen hardware service installed successfully.");
-                std::process::exit(0);
-            }
-            Err(e) => {
-                eprintln!("Error installing hardware service: {e}");
-                std::process::exit(1);
-            }
+        if let Err(e) = zenomen::desktop::windows::install_hardware_service() {
+            tracing::error!(error = %e, "ZenOmen hardware service installation/start failed");
+            return Err(e.into());
         }
+        tracing::info!("ZenOmen hardware service installed and started successfully");
+        return Ok(());
     }
 
     #[cfg(target_os = "windows")]
     if std::env::args().any(|a| a == "--uninstall-system-integration" || a == "--uninstall-service")
     {
-        match zenomen::desktop::windows::uninstall_hardware_service() {
-            Ok(()) => {
-                println!("ZenOmen hardware service uninstalled successfully.");
-                std::process::exit(0);
-            }
-            Err(e) => {
-                eprintln!("Error uninstalling hardware service: {e}");
-                std::process::exit(1);
-            }
+        if let Err(e) = zenomen::desktop::windows::uninstall_hardware_service() {
+            tracing::error!(error = %e, "ZenOmen hardware service uninstallation failed");
+            return Err(e.into());
         }
+        tracing::info!("ZenOmen hardware service uninstalled successfully");
+        return Ok(());
     }
 
     // 0. Load persistent configuration (SYS-06, SYS-07)
@@ -233,8 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-        })
-        .expect("spawning desktop action listener must succeed");
+        })?;
 
     // Select hardware provider: configurable via ZENOMEN_MOCK_SCENARIO env var
     let mock_scenario = std::env::var("ZENOMEN_MOCK_SCENARIO").ok().and_then(|val| {
@@ -331,8 +324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for event in event_receiver {
                 app_bridge.handle_event(event);
             }
-        })
-        .expect("spawning event pump must succeed");
+        })?;
 
     // Spawn monitoring worker on dedicated background thread
     let worker = spawn_monitoring_worker(provider, event_sender, commands);

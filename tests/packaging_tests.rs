@@ -170,3 +170,45 @@ fn test_cargo_toml_deb_files_mappings() {
         "packager config must not include invalid appimage.bins (WR-08)"
     );
 }
+
+#[test]
+fn test_windows_installer_and_gui_subsystem_invariants() {
+    let cargo_toml = fs::read_to_string("Cargo.toml").expect("Cargo.toml must exist");
+    let pkg_version = cargo_toml
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            trimmed
+                .strip_prefix("version = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
+        .expect("package version must be present in Cargo.toml");
+
+    let iss =
+        fs::read_to_string("packaging/windows/inno/ZenOmen.iss").expect("ZenOmen.iss must exist");
+    assert!(
+        iss.contains(&format!("#define MyAppVersion \"{pkg_version}\"")),
+        "Inno Setup version must match Cargo.toml ({pkg_version})"
+    );
+    assert!(
+        iss.contains("PrepareToInstall") && iss.contains("stop ZenOmenHardwareService"),
+        "Inno Setup must stop an already-running hardware service before overwriting files"
+    );
+    assert!(
+        iss.contains("--install-service") && iss.contains("--uninstall-service"),
+        "Inno Setup must register/start and unregister the Windows service"
+    );
+
+    let wxs =
+        fs::read_to_string("packaging/windows/wix/ZenOmen.wxs").expect("ZenOmen.wxs must exist");
+    assert!(
+        wxs.contains(&format!("Version=\"{pkg_version}\"")),
+        "WiX MSI version must match Cargo.toml ({pkg_version})"
+    );
+
+    let main_rs = fs::read_to_string("src/main.rs").expect("src/main.rs must exist");
+    assert!(
+        main_rs.contains("windows_subsystem = \"windows\""),
+        "GUI entrypoint must use windows_subsystem = \"windows\" on Windows to prevent spawning a console window"
+    );
+}

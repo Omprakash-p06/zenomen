@@ -3277,3 +3277,44 @@ fn test_8a3d_standalone_set_fan_mode_auto_refuses_unsafe_reset() {
         );
     }
 }
+
+#[test]
+fn test_resolve_service_exe_path_and_quoting() {
+    use zenomen::service::windows::lifecycle::{format_service_bin_path, resolve_service_exe_path};
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("zenomen_test_svc_resolve_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let gui_exe = temp_dir.join("zenomen.exe");
+    let hw_exe = temp_dir.join("zenomen-hw.exe");
+    std::fs::write(&gui_exe, b"gui").unwrap();
+
+    // When invoked from zenomen.exe without sibling zenomen-hw.exe, must fail clearly
+    assert!(matches!(
+        resolve_service_exe_path(&gui_exe),
+        Err(HardwareControlError::InterfaceMissing(_))
+    ));
+
+    // When invoked directly from zenomen-hw.exe, returns itself
+    assert_eq!(resolve_service_exe_path(&hw_exe).unwrap(), hw_exe);
+
+    // When sibling zenomen-hw.exe exists alongside zenomen.exe, resolves to zenomen-hw.exe
+    std::fs::write(&hw_exe, b"hw").unwrap();
+    assert_eq!(resolve_service_exe_path(&gui_exe).unwrap(), hw_exe);
+
+    // SCM binary path quoting handles spaces in "Program Files" without double-quoting
+    let spaced = std::path::Path::new(r"C:\Program Files\ZenOmen\zenomen-hw.exe");
+    assert_eq!(
+        format_service_bin_path(spaced),
+        r#""C:\Program Files\ZenOmen\zenomen-hw.exe""#
+    );
+    let already_quoted = std::path::Path::new(r#""C:\Program Files\ZenOmen\zenomen-hw.exe""#);
+    assert_eq!(
+        format_service_bin_path(already_quoted),
+        r#""C:\Program Files\ZenOmen\zenomen-hw.exe""#
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

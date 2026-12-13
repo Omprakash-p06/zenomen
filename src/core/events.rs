@@ -114,7 +114,10 @@ pub enum AppCommand {
 // `large_enum_variant`: a sample is the only large payload, it is produced once
 // per tick and moved straight through a channel — boxing it would add an
 // allocation per sample and buy nothing, because these are never accumulated.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "TelemetryUpdated is produced once per tick and never accumulated in collections"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
     /// Configuration was loaded or updated (SYS-06).
