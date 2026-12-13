@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Updated `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` to reference the installed GPUI and UI taste skills (`gpui-kit`, `gpui-kit-design-guides`, `cnwzhu/gpui-skills`, and `product-ui-taste`) for GPUI development.
+
 ## [1.1.1] - 2026-12-14
 
 ### Added
