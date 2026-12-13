@@ -1,35 +1,260 @@
 //! Windows Service Control Manager (SCM) integration and lifecycle (WIN-03).
 
+use std::path::{Path, PathBuf};
+
 use crate::service::types::HardwareControlError;
 
 pub const SERVICE_NAME: &str = "ZenOmenHardwareService";
 pub const SERVICE_DISPLAY_NAME: &str = "ZenOmen Hardware Control Service";
 
-/// Register zenomen-hw.exe as an SCM-managed Windows service (WIN-03).
+/// Resolve the privileged hardware daemon executable path from the current executable.
+///
+/// When invoked from `zenomen-hw.exe`, returns it directly. When invoked from
+/// the GUI binary (`zenomen.exe --install-service`), resolves the sibling
+/// `zenomen-hw.exe` in the same directory and verifies it exists.
+pub fn resolve_service_exe_path(current_exe: &Path) -> Result<PathBuf, HardwareControlError> {
+    let file_name = current_exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if file_name == "zenomen-hw.exe" || file_name == "zenomen-hw" {
+        return Ok(current_exe.to_path_buf());
+    }
+
+    let hw_name = if cfg!(windows) || file_name.ends_with(".exe") {
+        "zenomen-hw.exe"
+    } else {
+        "zenomen-hw"
+    };
+    let sibling = current_exe.with_file_name(hw_name);
+    if sibling.is_file() {
+        Ok(sibling)
+    } else {
+        Err(HardwareControlError::InterfaceMissing(format!(
+            "Hardware service binary not found at {}",
+            sibling.display()
+        )))
+    }
+}
+
+/// Format an SCM binary path with quotes so spaces (e.g. `Program Files`) are
+/// never ambiguous (`CWE-428`).
+pub fn format_service_bin_path(exe_path: &Path) -> String {
+    let raw = exe_path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.starts_with('"') && trimmed.ends_with('"') {
+        trimmed.to_string()
+    } else {
+        format!("\"{trimmed}\"")
+    }
+}
+
+#[cfg(windows)]
+struct ScHandleGuard(windows_sys::Win32::System::Services::SC_HANDLE);
+
+#[cfg(windows)]
+impl Drop for ScHandleGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::System::Services::CloseServiceHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+unsafe fn wait_for_service_state(
+    service: windows_sys::Win32::System::Services::SC_HANDLE,
+    desired_state: u32,
+    timeout: std::time::Duration,
+) -> Result<windows_sys::Win32::System::Services::SERVICE_STATUS, HardwareControlError> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::Services::{QueryServiceStatus, SERVICE_STATUS};
+
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(HardwareControlError::IoError(format!(
+                "QueryServiceStatus failed with Win32 error {err}"
+            )));
+        }
+        if status.dwCurrentState == desired_state {
+            return Ok(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(HardwareControlError::IoError(format!(
+                "Timed out waiting for service state {desired_state} (current state: {}, exit code: {})",
+                status.dwCurrentState, status.dwWin32ExitCode
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[cfg(windows)]
+unsafe fn stop_service_handle(
+    service: windows_sys::Win32::System::Services::SC_HANDLE,
+) -> Result<(), HardwareControlError> {
+    use windows_sys::Win32::Foundation::{ERROR_SERVICE_NOT_ACTIVE, GetLastError};
+    use windows_sys::Win32::System::Services::{
+        ControlService, QueryServiceStatus, SERVICE_CONTROL_STOP, SERVICE_STATUS,
+        SERVICE_STOP_PENDING, SERVICE_STOPPED,
+    };
+
+    let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+        let err = unsafe { GetLastError() };
+        return Err(HardwareControlError::IoError(format!(
+            "QueryServiceStatus failed with Win32 error {err}"
+        )));
+    }
+
+    if status.dwCurrentState == SERVICE_STOPPED {
+        return Ok(());
+    }
+
+    if status.dwCurrentState != SERVICE_STOP_PENDING {
+        let mut stop_status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        if unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut stop_status) } == 0 {
+            let err = unsafe { GetLastError() };
+            if err == ERROR_SERVICE_NOT_ACTIVE {
+                return Ok(());
+            }
+            return Err(HardwareControlError::IoError(format!(
+                "ControlService(STOP) failed with Win32 error {err}"
+            )));
+        }
+    }
+
+    unsafe {
+        wait_for_service_state(service, SERVICE_STOPPED, std::time::Duration::from_secs(15))
+    }?;
+    Ok(())
+}
+
+#[cfg(windows)]
+unsafe fn ensure_service_running(
+    service: windows_sys::Win32::System::Services::SC_HANDLE,
+) -> Result<(), HardwareControlError> {
+    use windows_sys::Win32::Foundation::{ERROR_SERVICE_ALREADY_RUNNING, GetLastError};
+    use windows_sys::Win32::System::Services::{
+        QueryServiceStatus, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
+        SERVICE_STOP_PENDING, SERVICE_STOPPED, StartServiceW,
+    };
+
+    let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+        let err = unsafe { GetLastError() };
+        return Err(HardwareControlError::IoError(format!(
+            "QueryServiceStatus failed with Win32 error {err}"
+        )));
+    }
+
+    if status.dwCurrentState == SERVICE_RUNNING {
+        return Ok(());
+    }
+
+    if status.dwCurrentState == SERVICE_STOP_PENDING {
+        unsafe {
+            wait_for_service_state(service, SERVICE_STOPPED, std::time::Duration::from_secs(15))
+        }?;
+        status.dwCurrentState = SERVICE_STOPPED;
+    }
+
+    if status.dwCurrentState == SERVICE_STOPPED
+        && unsafe { StartServiceW(service, 0, std::ptr::null()) } == 0
+    {
+        let err = unsafe { GetLastError() };
+        if err != ERROR_SERVICE_ALREADY_RUNNING {
+            return Err(HardwareControlError::IoError(format!(
+                "StartServiceW failed with Win32 error {err}"
+            )));
+        }
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(HardwareControlError::IoError(format!(
+                "QueryServiceStatus failed with Win32 error {err}"
+            )));
+        }
+        if status.dwCurrentState == SERVICE_RUNNING {
+            return Ok(());
+        }
+        if status.dwCurrentState == SERVICE_STOPPED {
+            return Err(HardwareControlError::IoError(format!(
+                "Service stopped immediately after start (Win32 exit code {}, service exit code {})",
+                status.dwWin32ExitCode, status.dwServiceSpecificExitCode
+            )));
+        }
+        if status.dwCurrentState != SERVICE_START_PENDING && std::time::Instant::now() >= deadline {
+            return Err(HardwareControlError::IoError(format!(
+                "Unexpected service state {} while starting",
+                status.dwCurrentState
+            )));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(HardwareControlError::IoError(
+                "Timed out waiting for ZenOmenHardwareService to reach SERVICE_RUNNING".to_string(),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Register `zenomen-hw.exe` in SCM (updating configuration if already registered)
+/// and start the service immediately so hardware control works right after install (WIN-03).
 pub fn register_service() -> Result<(), HardwareControlError> {
     #[cfg(windows)]
     {
+        let current_exe = std::env::current_exe()
+            .map_err(|e| HardwareControlError::IoError(format!("Failed to get exe path: {e}")))?;
+        let service_exe = resolve_service_exe_path(&current_exe)?;
+        register_service_at(&service_exe)
+    }
+    #[cfg(not(windows))]
+    {
+        Err(HardwareControlError::InterfaceMissing(
+            "SCM services are only supported on Windows".to_string(),
+        ))
+    }
+}
+
+/// Register the specified `zenomen-hw.exe` binary as an SCM-managed Windows service
+/// and ensure it is started.
+pub fn register_service_at(exe_path: &Path) -> Result<(), HardwareControlError> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_SERVICE_EXISTS, GetLastError};
         use windows_sys::Win32::System::Services::{
-            CloseServiceHandle, CreateServiceW, OpenSCManagerW, SC_MANAGER_ALL_ACCESS,
-            SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-            SERVICE_WIN32_OWN_PROCESS,
+            ChangeServiceConfigW, CreateServiceW, OpenSCManagerW, OpenServiceW,
+            SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+            SERVICE_NO_CHANGE, SERVICE_WIN32_OWN_PROCESS,
         };
 
-        let exe_path = std::env::current_exe()
-            .map_err(|e| HardwareControlError::IoError(format!("Failed to get exe path: {e}")))?;
-        let exe_wide: Vec<u16> = exe_path
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let name_wide: Vec<u16> = SERVICE_NAME
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let display_wide: Vec<u16> = SERVICE_DISPLAY_NAME
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        if !exe_path.is_file() {
+            return Err(HardwareControlError::InterfaceMissing(format!(
+                "Hardware service binary not found at {}",
+                exe_path.display()
+            )));
+        }
+
+        let quoted_bin = format_service_bin_path(exe_path);
+        let exe_wide = to_wide_null(&quoted_bin);
+        let name_wide = to_wide_null(SERVICE_NAME);
+        let display_wide = to_wide_null(SERVICE_DISPLAY_NAME);
 
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
@@ -38,6 +263,7 @@ pub fn register_service() -> Result<(), HardwareControlError> {
                     "Administrator privileges required to open Service Control Manager".to_string(),
                 ));
             }
+            let _scm_guard = ScHandleGuard(scm);
 
             let service = CreateServiceW(
                 scm,
@@ -55,16 +281,92 @@ pub fn register_service() -> Result<(), HardwareControlError> {
                 std::ptr::null(),
             );
 
-            CloseServiceHandle(scm);
+            let service_handle = if !service.is_null() {
+                ScHandleGuard(service)
+            } else {
+                let err = GetLastError();
+                if err != ERROR_SERVICE_EXISTS {
+                    return Err(HardwareControlError::IoError(format!(
+                        "CreateServiceW failed with Win32 error {err}"
+                    )));
+                }
 
-            if service.is_null() {
-                return Err(HardwareControlError::IoError(
-                    "Failed to create service in SCM".to_string(),
+                let existing = OpenServiceW(scm, name_wide.as_ptr(), SERVICE_ALL_ACCESS);
+                if existing.is_null() {
+                    let open_err = GetLastError();
+                    return Err(HardwareControlError::IoError(format!(
+                        "OpenServiceW failed on existing service with Win32 error {open_err}"
+                    )));
+                }
+                let guard = ScHandleGuard(existing);
+
+                if ChangeServiceConfigW(
+                    guard.0,
+                    SERVICE_NO_CHANGE,
+                    SERVICE_AUTO_START,
+                    SERVICE_NO_CHANGE,
+                    exe_wide.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    display_wide.as_ptr(),
+                ) == 0
+                {
+                    let cfg_err = GetLastError();
+                    return Err(HardwareControlError::IoError(format!(
+                        "ChangeServiceConfigW failed with Win32 error {cfg_err}"
+                    )));
+                }
+
+                guard
+            };
+
+            ensure_service_running(service_handle.0)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe_path;
+        Err(HardwareControlError::InterfaceMissing(
+            "SCM services are only supported on Windows".to_string(),
+        ))
+    }
+}
+
+/// Start the already-registered `ZenOmenHardwareService` and wait until running.
+pub fn start_service() -> Result<(), HardwareControlError> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::GetLastError;
+        use windows_sys::Win32::System::Services::{
+            OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_START,
+        };
+
+        let name_wide = to_wide_null(SERVICE_NAME);
+        unsafe {
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
+            if scm.is_null() {
+                return Err(HardwareControlError::AccessDenied(
+                    "Administrator privileges required to open Service Control Manager".to_string(),
                 ));
             }
+            let _scm_guard = ScHandleGuard(scm);
 
-            CloseServiceHandle(service);
-            Ok(())
+            let service = OpenServiceW(
+                scm,
+                name_wide.as_ptr(),
+                SERVICE_START | SERVICE_QUERY_STATUS,
+            );
+            if service.is_null() {
+                let err = GetLastError();
+                return Err(HardwareControlError::IoError(format!(
+                    "OpenServiceW failed with Win32 error {err}"
+                )));
+            }
+            let _service_guard = ScHandleGuard(service);
+            ensure_service_running(service)
         }
     }
     #[cfg(not(windows))]
@@ -75,19 +377,58 @@ pub fn register_service() -> Result<(), HardwareControlError> {
     }
 }
 
-/// Uninstall zenomen-hw from the Service Control Manager.
+/// Gracefully stop `ZenOmenHardwareService` if running and wait until stopped.
+pub fn stop_service() -> Result<(), HardwareControlError> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, GetLastError};
+        use windows_sys::Win32::System::Services::{
+            OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_STOP,
+        };
+
+        let name_wide = to_wide_null(SERVICE_NAME);
+        unsafe {
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
+            if scm.is_null() {
+                return Err(HardwareControlError::AccessDenied(
+                    "Administrator privileges required to open Service Control Manager".to_string(),
+                ));
+            }
+            let _scm_guard = ScHandleGuard(scm);
+
+            let service =
+                OpenServiceW(scm, name_wide.as_ptr(), SERVICE_STOP | SERVICE_QUERY_STATUS);
+            if service.is_null() {
+                let err = GetLastError();
+                if err == ERROR_SERVICE_DOES_NOT_EXIST {
+                    return Ok(());
+                }
+                return Err(HardwareControlError::IoError(format!(
+                    "OpenServiceW failed with Win32 error {err}"
+                )));
+            }
+            let _service_guard = ScHandleGuard(service);
+            stop_service_handle(service)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err(HardwareControlError::InterfaceMissing(
+            "SCM services are only supported on Windows".to_string(),
+        ))
+    }
+}
+
+/// Stop and uninstall zenomen-hw from the Service Control Manager.
 pub fn uninstall_service() -> Result<(), HardwareControlError> {
     #[cfg(windows)]
     {
+        use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, GetLastError};
         use windows_sys::Win32::System::Services::{
-            CloseServiceHandle, DeleteService, OpenSCManagerW, OpenServiceW, SC_MANAGER_ALL_ACCESS,
-            SERVICE_ALL_ACCESS,
+            DeleteService, OpenSCManagerW, OpenServiceW, SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS,
         };
 
-        let name_wide: Vec<u16> = SERVICE_NAME
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let name_wide = to_wide_null(SERVICE_NAME);
 
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
@@ -96,23 +437,31 @@ pub fn uninstall_service() -> Result<(), HardwareControlError> {
                     "Administrator privileges required to open Service Control Manager".to_string(),
                 ));
             }
+            let _scm_guard = ScHandleGuard(scm);
 
             let service = OpenServiceW(scm, name_wide.as_ptr(), SERVICE_ALL_ACCESS);
             if service.is_null() {
-                CloseServiceHandle(scm);
-                return Err(HardwareControlError::IoError(
-                    "Service not found in SCM".to_string(),
-                ));
+                let err = GetLastError();
+                if err == ERROR_SERVICE_DOES_NOT_EXIST {
+                    return Ok(());
+                }
+                return Err(HardwareControlError::IoError(format!(
+                    "Service not found in SCM (Win32 error {err})"
+                )));
+            }
+            let _service_guard = ScHandleGuard(service);
+
+            // Stop first so the executable lock is released and deletion does not
+            // leave the service in ERROR_SERVICE_MARKED_FOR_DELETE until reboot.
+            if let Err(e) = stop_service_handle(service) {
+                tracing::warn!(error = %e, "Failed to stop service cleanly prior to DeleteService");
             }
 
-            let del_res = DeleteService(service);
-            CloseServiceHandle(service);
-            CloseServiceHandle(scm);
-
-            if del_res == 0 {
-                return Err(HardwareControlError::IoError(
-                    "Failed to mark service for deletion".to_string(),
-                ));
+            if DeleteService(service) == 0 {
+                let err = GetLastError();
+                return Err(HardwareControlError::IoError(format!(
+                    "Failed to delete service from SCM (Win32 error {err})"
+                )));
             }
 
             Ok(())
@@ -223,10 +572,7 @@ unsafe extern "system" fn service_main(
         RegisterServiceCtrlHandlerExW, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STOPPED,
     };
 
-    let name_wide: Vec<u16> = SERVICE_NAME
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let name_wide = to_wide_null(SERVICE_NAME);
 
     let status_handle = unsafe {
         RegisterServiceCtrlHandlerExW(
@@ -246,15 +592,20 @@ unsafe extern "system" fn service_main(
     report_service_status(status_handle, SERVICE_START_PENDING, NO_ERROR, 3000);
 
     let stop_signal = get_stop_signal();
-    report_service_status(status_handle, SERVICE_RUNNING, NO_ERROR, 0);
+    let on_ready = || {
+        report_service_status(status_handle, SERVICE_RUNNING, NO_ERROR, 0);
+        tracing::info!("Windows hardware service running under SCM dispatcher");
+    };
 
-    tracing::info!("Windows hardware service running under SCM dispatcher");
-
-    if let Err(e) = crate::service::windows::server::run_pipe_server(stop_signal) {
+    let mut exit_code = NO_ERROR;
+    if let Err(e) =
+        crate::service::windows::server::run_pipe_server_with_ready(stop_signal, Some(&on_ready))
+    {
         tracing::error!("Named pipe server exited with error: {e}");
+        exit_code = 1;
     }
 
-    report_service_status(status_handle, SERVICE_STOPPED, NO_ERROR, 0);
+    report_service_status(status_handle, SERVICE_STOPPED, exit_code, 0);
     tracing::info!("Windows hardware service stopped");
 }
 
@@ -283,10 +634,7 @@ pub fn run_service() -> Result<(), HardwareControlError> {
             SERVICE_TABLE_ENTRYW, StartServiceCtrlDispatcherW,
         };
 
-        let mut name_wide: Vec<u16> = SERVICE_NAME
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let mut name_wide = to_wide_null(SERVICE_NAME);
 
         let service_table = [
             SERVICE_TABLE_ENTRYW {

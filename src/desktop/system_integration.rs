@@ -187,19 +187,65 @@ pub fn request_service_elevation() -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let output = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Start-Process -Verb RunAs net -ArgumentList 'start ZenOmenHardwareService'",
-            ])
-            .output()
-            .map_err(|e| format!("Failed to trigger UAC elevation: {e}"))?;
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_CANCELLED, GetLastError, WAIT_OBJECT_0,
+        };
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+        use windows_sys::Win32::UI::Shell::{
+            SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("Service start failed: {}", stderr.trim()));
+        // Elevate `zenomen.exe --install-service` directly via ShellExecuteExW("runas")
+        // rather than spawning PowerShell + net.exe. Because `zenomen.exe` is built with
+        // `windows_subsystem = "windows"`, UAC prompts cleanly with zero terminal windows
+        // and registers/updates + starts the sibling `zenomen-hw.exe` SCM service.
+        let current_exe = std::env::current_exe()
+            .map_err(|e| format!("Failed to locate current executable: {e}"))?;
+        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+        let file: Vec<u16> = format!("{}\0", current_exe.to_string_lossy())
+            .encode_utf16()
+            .collect();
+        let params: Vec<u16> = "--install-service\0".encode_utf16().collect();
+
+        let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = verb.as_ptr();
+        sei.lpFile = file.as_ptr();
+        sei.lpParameters = params.as_ptr();
+        sei.nShow = SW_HIDE;
+
+        if unsafe { ShellExecuteExW(&mut sei) } == 0 {
+            let err = unsafe { GetLastError() };
+            if err == ERROR_CANCELLED {
+                return Err("Administrator elevation was cancelled by the user.".to_string());
+            }
+            return Err(format!(
+                "Failed to trigger UAC elevation (Win32 error {err})"
+            ));
         }
+
+        if sei.hProcess.is_null() {
+            return Ok(());
+        }
+
+        let wait_res = unsafe { WaitForSingleObject(sei.hProcess, 30_000) };
+        let mut exit_code = 1u32;
+        let got_exit = unsafe { GetExitCodeProcess(sei.hProcess, &mut exit_code) } != 0;
+        unsafe {
+            CloseHandle(sei.hProcess);
+        }
+
+        if wait_res != WAIT_OBJECT_0 {
+            return Err("Timed out waiting for elevated service setup to finish.".to_string());
+        }
+        if !got_exit || exit_code != 0 {
+            return Err(format!(
+                "Elevated service installation/start failed (exit code {exit_code})"
+            ));
+        }
+
         Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

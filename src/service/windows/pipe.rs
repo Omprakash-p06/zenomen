@@ -21,7 +21,7 @@ pub fn create_server_pipe(
         use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, LocalFree};
         use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
         use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+            FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
         };
         use windows_sys::Win32::System::Pipes::{
             CreateNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_TYPE_MESSAGE, PIPE_WAIT,
@@ -41,7 +41,7 @@ pub fn create_server_pipe(
             std::ptr::null_mut()
         };
 
-        let mut open_mode = PIPE_ACCESS_DUPLEX;
+        let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
         if _first_instance {
             open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
         }

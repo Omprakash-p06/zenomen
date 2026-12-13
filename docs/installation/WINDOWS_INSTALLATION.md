@@ -33,7 +33,7 @@ ZenOmen provides two installer formats for Windows:
    - **Start ZenOmen automatically on Windows logon** (Optional; launches minimized to system tray)
    - **Add ZenOmen to system PATH** (Optional; enables `zenomen` and `zenomen-hw` from Command Prompt/PowerShell)
 7. Click **Install**.
-8. The installer writes files to `C:\Program Files\ZenOmen\`, registers the service, sets startup to automatic (delayed), and optionally launches ZenOmen.
+8. The installer stops any prior running instance, writes files to `C:\Program Files\ZenOmen\`, registers `ZenOmenHardwareService` (`AutoStart`), immediately starts the service, and optionally launches ZenOmen.
 
 ### 2.2 Silent / Automated Installation (CLI)
 For scripted or headless installations, run in an elevated PowerShell/CMD prompt:
@@ -90,7 +90,7 @@ ZenOmen enforces strict privilege separation on Windows:
 +--------------------------------------------------------------+
 |            ZenOmenHardwareService (zenomen-hw.exe)           |
 |            Runs as NT AUTHORITY\LocalSystem                  |
-|                 SCM Managed, Delayed AutoStart               |
+|                 SCM Managed, AutoStart                       |
 |                                                              |
 |   -> HP BIOS WMI Fast Queries & Opcodes (0x27, 0x1A, 0x10)   |
 |   -> Win32 System Performance & Memory Telemetry             |
