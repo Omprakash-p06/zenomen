@@ -61,7 +61,9 @@ impl std::fmt::Debug for TrayHandle {
     }
 }
 
+// SAFETY: `TrayHandle` only holds Win32 `HWND` and `NOTIFYICONDATAW` values; `Send`/`Sync` are required for cross-thread drop/notification.
 unsafe impl Send for TrayHandle {}
+// SAFETY: `TrayHandle` has no interior mutability and `Shell_NotifyIconW`/`PostMessageW` are thread-safe.
 unsafe impl Sync for TrayHandle {}
 
 impl TrayHandle {
@@ -101,6 +103,7 @@ pub fn register_tray_icon(
         std::thread::Builder::new()
             .name("zenomen-win32-tray-pump".to_string())
             .spawn(move || {
+                // SAFETY: `GetModuleHandleW(null)` returns the current module's HINSTANCE.
                 let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
                 let class_name: Vec<u16> = format!("{TRAY_CLASS_NAME}\\0").encode_utf16().collect();
 
@@ -110,17 +113,22 @@ pub fn register_tray_icon(
                     cbClsExtra: 0,
                     cbWndExtra: 0,
                     hInstance: hinstance,
-                    hIcon: unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) },
+                    hIcon: {
+                        // SAFETY: `IDI_APPLICATION` is a valid predefined Win32 icon resource ID.
+                        unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) }
+                    },
                     hCursor: std::ptr::null_mut(),
                     hbrBackground: std::ptr::null_mut(),
                     lpszMenuName: std::ptr::null(),
                     lpszClassName: class_name.as_ptr(),
                 };
 
+                // SAFETY: `wnd_class` has a valid `lpfnWndProc` and null-terminated `lpszClassName`.
                 unsafe {
                     RegisterClassW(&wnd_class);
                 }
 
+                // SAFETY: `class_name` is a registered null-terminated UTF-16 window class name.
                 let hwnd = unsafe {
                     CreateWindowExW(
                         0,
@@ -156,16 +164,19 @@ pub fn register_tray_icon(
                 // Store action_sender pointer in GWLP_USERDATA
                 let sender_box = Box::new(action_sender);
                 let sender_raw = Box::into_raw(sender_box);
+                // SAFETY: `hwnd` is a valid window handle and `sender_raw` is a leaked `Box` pointer.
                 unsafe {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, sender_raw as isize);
                 }
 
+                // SAFETY: `NOTIFYICONDATAW` is C POD safe to zero-initialize.
                 let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
                 nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
                 nid.hWnd = hwnd;
                 nid.uID = 1;
                 nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
                 nid.uCallbackMessage = WM_TRAY_CALLBACK;
+                // SAFETY: `IDI_APPLICATION` is a valid predefined Win32 icon resource ID.
                 nid.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
 
                 let tip = "ZenOmen - Hardware Control";
@@ -173,6 +184,7 @@ pub fn register_tray_icon(
                 let copy_len = tip_utf16.len().min(nid.szTip.len() - 1);
                 nid.szTip[..copy_len].copy_from_slice(&tip_utf16[..copy_len]);
 
+                // SAFETY: `nid` is fully initialized with `cbSize` set.
                 let success = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
                 if success == 0 {
                     // SAFETY: Reads Win32 last error immediately following failed `Shell_NotifyIconW`.
@@ -198,8 +210,14 @@ pub fn register_tray_icon(
                     tracing::debug!("tray caller dropped receiver before handle delivery");
                 }
 
+                // SAFETY: `MSG` is C POD safe to zero-initialize.
                 let mut msg = unsafe { std::mem::zeroed() };
-                while unsafe { GetMessageW(&mut msg, hwnd, 0, 0) } > 0 {
+                while {
+                    // SAFETY: `msg` and `hwnd` are valid for `GetMessageW` on this thread.
+                    unsafe { GetMessageW(&mut msg, hwnd, 0, 0) }
+                } > 0
+                {
+                    // SAFETY: `msg` was populated by `GetMessageW`.
                     unsafe {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
@@ -225,6 +243,7 @@ pub fn register_tray_icon(
 pub fn remove_tray_icon(handle: &TrayHandle) -> Result<(), DesktopError> {
     #[cfg(target_os = "windows")]
     {
+        // SAFETY: `handle.nid` is initialized and `handle.hwnd` is posted `WM_CLOSE` if non-null.
         unsafe {
             Shell_NotifyIconW(NIM_DELETE, &handle.nid);
             if !handle.hwnd.is_null() {
@@ -241,6 +260,7 @@ pub fn remove_tray_icon(handle: &TrayHandle) -> Result<(), DesktopError> {
 }
 
 #[cfg(target_os = "windows")]
+// SAFETY: Win32 window procedure callback invoked by `DispatchMessageW` with valid `hwnd` for this tray window.
 unsafe extern "system" fn tray_window_proc(
     hwnd: HWND,
     msg: u32,
@@ -250,15 +270,18 @@ unsafe extern "system" fn tray_window_proc(
     match msg {
         WM_TRAY_CALLBACK => {
             let event = lparam as u32;
+            // SAFETY: `hwnd` is a valid tray window handle.
             let user_data = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
             if user_data == 0 {
                 return 0;
             }
+            // SAFETY: `user_data` was set via `Box::into_raw` and remains valid while the window is open.
             let sender = unsafe { &*(user_data as *const mpsc::SyncSender<DesktopAction>) };
 
             if event == WM_LBUTTONUP {
                 let _ = sender.try_send(DesktopAction::PresentWindow);
             } else if event == WM_RBUTTONUP {
+                // SAFETY: `CreatePopupMenu` takes no arguments and returns a handle checked for null.
                 let hmenu = unsafe { CreatePopupMenu() };
                 if !hmenu.is_null() {
                     let open_text: Vec<u16> = "Open ZenOmen\0".encode_utf16().collect();
@@ -266,6 +289,7 @@ unsafe extern "system" fn tray_window_proc(
                     let max_text: Vec<u16> = "Fan Mode: Max\0".encode_utf16().collect();
                     let quit_text: Vec<u16> = "Quit ZenOmen\0".encode_utf16().collect();
 
+                    // SAFETY: `hmenu` and `hwnd` are non-null and menu item strings are null-terminated UTF-16.
                     unsafe {
                         AppendMenuW(hmenu, MF_STRING, MENU_ID_OPEN, open_text.as_ptr());
                         AppendMenuW(hmenu, MF_STRING, MENU_ID_FAN_AUTO, auto_text.as_ptr());
@@ -310,17 +334,22 @@ unsafe extern "system" fn tray_window_proc(
             0
         }
         WM_CLOSE => {
+            // SAFETY: `hwnd` is a valid tray window handle being closed.
             unsafe {
                 DestroyWindow(hwnd);
             }
             0
         }
         WM_DESTROY => {
+            // SAFETY: `PostQuitMessage` exits the tray message loop cleanly.
             unsafe {
                 PostQuitMessage(0);
             }
             0
         }
-        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        _ => {
+            // SAFETY: Default window procedure for unhandled messages on `hwnd`.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
     }
 }

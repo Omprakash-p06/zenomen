@@ -19,15 +19,18 @@ pub fn open_releases_page() -> Result<(), ReleasesError> {
         let verb: Vec<u16> = "open\0".encode_utf16().collect();
         let url: Vec<u16> = format!("{RELEASES_URL}\0").encode_utf16().collect();
 
-        let h_inst = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                verb.as_ptr(),
-                url.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            )
+        let h_inst = {
+            // SAFETY: `verb` and `url` are valid null-terminated UTF-16 strings for `ShellExecuteW`.
+            unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    verb.as_ptr(),
+                    url.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                )
+            }
         };
 
         let code = h_inst as isize;

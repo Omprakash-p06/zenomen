@@ -28,8 +28,10 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<(), DesktopError> {
         let value_name: Vec<u16> = format!("{AUTOSTART_VALUE_NAME}\0").encode_utf16().collect();
 
         let mut hkey = std::ptr::null_mut();
-        let status =
-            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey) };
+        let status = {
+            // SAFETY: `subkey` is null-terminated UTF-16 and `hkey` is a valid out-pointer.
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey) }
+        };
 
         if status != 0 {
             return Err(DesktopError::Registry(format!(
@@ -45,15 +47,18 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<(), DesktopError> {
             let command_utf16: Vec<u16> = format!("{command}\0").encode_utf16().collect();
             let byte_len = (command_utf16.len() * size_of::<u16>()) as u32;
 
-            let set_res = unsafe {
-                RegSetValueExW(
-                    hkey,
-                    value_name.as_ptr(),
-                    0,
-                    REG_SZ,
-                    command_utf16.as_ptr() as *const u8,
-                    byte_len,
-                )
+            let set_res = {
+                // SAFETY: `hkey` is open for `KEY_WRITE`, and `value_name`/`command_utf16` are null-terminated UTF-16.
+                unsafe {
+                    RegSetValueExW(
+                        hkey,
+                        value_name.as_ptr(),
+                        0,
+                        REG_SZ,
+                        command_utf16.as_ptr() as *const u8,
+                        byte_len,
+                    )
+                }
             };
             if set_res != 0 {
                 Err(DesktopError::Registry(format!(
@@ -63,6 +68,7 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<(), DesktopError> {
                 Ok(())
             }
         } else {
+            // SAFETY: `hkey` is open for `KEY_WRITE` and `value_name` is null-terminated UTF-16.
             let del_res = unsafe { RegDeleteValueW(hkey, value_name.as_ptr()) };
             // 2 = ERROR_FILE_NOT_FOUND, ignore if already removed
             if del_res != 0 && del_res != 2 {
@@ -74,6 +80,7 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<(), DesktopError> {
             }
         };
 
+        // SAFETY: `hkey` is a valid open registry key handle closed once here.
         unsafe {
             RegCloseKey(hkey);
         }
@@ -95,13 +102,16 @@ pub fn is_autostart_enabled() -> bool {
         let value_name: Vec<u16> = format!("{AUTOSTART_VALUE_NAME}\0").encode_utf16().collect();
 
         let mut hkey = std::ptr::null_mut();
-        let status =
-            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+        let status = {
+            // SAFETY: `subkey` is null-terminated UTF-16 and `hkey` is a valid out-pointer.
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) }
+        };
 
         if status != 0 {
             return false;
         }
 
+        // SAFETY: `hkey` is open for `KEY_READ` and `value_name` is null-terminated UTF-16.
         let query_status = unsafe {
             RegQueryValueExW(
                 hkey,
@@ -113,6 +123,7 @@ pub fn is_autostart_enabled() -> bool {
             )
         };
 
+        // SAFETY: `hkey` is a valid open registry key handle closed once here.
         unsafe {
             RegCloseKey(hkey);
         }

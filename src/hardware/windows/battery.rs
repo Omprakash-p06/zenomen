@@ -49,6 +49,7 @@ pub fn sample_battery_telemetry() -> Option<BatteryTelemetry> {
     {
         use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
+        // SAFETY: `SYSTEM_POWER_STATUS` is a C POD struct safe to zero-initialize and pass to `GetSystemPowerStatus`.
         unsafe {
             let mut status: SYSTEM_POWER_STATUS = std::mem::zeroed();
             if GetSystemPowerStatus(&mut status) != 0 {

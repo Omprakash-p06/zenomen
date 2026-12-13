@@ -184,6 +184,7 @@ pub fn sample_current_process_memory(role: ProcessRole) -> ProcessMemoryInfo {
         };
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+        // SAFETY: `PROCESS_MEMORY_COUNTERS_EX` is C POD with `cb` initialized and `GetCurrentProcess` returns a pseudo-handle.
         unsafe {
             let mut counters: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
             counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
@@ -297,6 +298,7 @@ pub fn sample_process_memory_by_pid(
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         };
 
+        // SAFETY: `OpenProcess` handle is checked non-null, `counters` has `cb` initialized, and `CloseHandle` closes it.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {

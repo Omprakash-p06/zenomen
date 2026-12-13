@@ -9,6 +9,7 @@ pub fn read_system_identity() -> (String, String) {
         };
 
         let read_reg_str = |key_path: &[u8], value_name: &[u8]| -> Option<String> {
+            // SAFETY: `key_path` and `value_name` are null-terminated ASCII byte slices and `hkey` is closed after reading.
             unsafe {
                 let mut hkey = std::ptr::null_mut();
                 if RegOpenKeyExA(
@@ -73,6 +74,7 @@ pub fn read_board_id() -> Option<String> {
             HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExA, RegQueryValueExA,
         };
 
+        // SAFETY: Registry key/value strings are null-terminated ASCII and `hkey` is closed after reading.
         unsafe {
             let mut hkey = std::ptr::null_mut();
             let key = c"HARDWARE\\DESCRIPTION\\System\\BIOS";
@@ -123,6 +125,7 @@ pub fn read_bios_version() -> String {
             HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExA, RegQueryValueExA,
         };
 
+        // SAFETY: Registry key/value strings are null-terminated ASCII and `hkey` is closed after reading.
         unsafe {
             let mut hkey = std::ptr::null_mut();
             let key = c"HARDWARE\\DESCRIPTION\\System\\BIOS";

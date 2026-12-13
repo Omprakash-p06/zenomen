@@ -22,6 +22,7 @@ pub fn read_ram_usage() -> (Option<u32>, Option<u32>) {
     {
         use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
+        // SAFETY: `MEMORYSTATUSEX` is a C POD struct with `dwLength` initialized before `GlobalMemoryStatusEx`.
         unsafe {
             let mut status: MEMORYSTATUSEX = std::mem::zeroed();
             status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;

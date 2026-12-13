@@ -68,6 +68,7 @@ pub fn run_wmi_diagnostic() -> WmiDiagnosticReport {
     use std::ffi::c_void;
     use std::ptr::null_mut;
 
+    // SAFETY: COM is initialized for this thread and all WMI COM pointers are checked non-null and RAII-released.
     unsafe {
         // 1. Initialise COM
         let hr = CoInitializeEx(null_mut(), 0);
@@ -511,6 +512,7 @@ fn probe_input_class_types() -> Vec<(String, i32, i32)> {
     use std::ptr::null_mut;
 
     let mut results = Vec::new();
+    // SAFETY: COM is initialized for this thread and all WMI COM pointers are checked non-null and RAII-released.
     unsafe {
         let init_hr = CoInitializeEx(null_mut(), 0);
         if init_hr != S_OK && init_hr != S_FALSE && init_hr != RPC_E_CHANGED_MODE {
@@ -591,6 +593,7 @@ fn probe_input_envelope_construction() -> Vec<(String, i32, u16, &'static str)> 
     use std::ptr::null_mut;
 
     let mut results = Vec::new();
+    // SAFETY: COM is initialized for this thread and all WMI COM pointers are checked non-null and RAII-released.
     unsafe {
         let init_hr = CoInitializeEx(null_mut(), 0);
         if init_hr != S_OK && init_hr != S_FALSE && init_hr != RPC_E_CHANGED_MODE {
