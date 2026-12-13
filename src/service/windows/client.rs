@@ -31,6 +31,7 @@ impl WindowsServiceClient {
             let pipe_name_wide: Vec<u16> =
                 PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
 
+            // SAFETY: `pipe_name_wide` is a null-terminated UTF-16 string valid for `WaitNamedPipeW`.
             unsafe {
                 if WaitNamedPipeW(pipe_name_wide.as_ptr(), 0) != 0 {
                     true
@@ -64,6 +65,25 @@ impl WindowsServiceClient {
     ) -> Result<HardwareResponse, HardwareControlError> {
         #[cfg(windows)]
         {
+            self.send_request_to(PIPE_NAME, req)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = req;
+            Err(HardwareControlError::ConnectionFailed(
+                "Windows named pipe is unavailable on this platform".to_string(),
+            ))
+        }
+    }
+
+    /// Send a request to an explicit named pipe path and wait for a typed response.
+    pub fn send_request_to(
+        &self,
+        pipe_name: &str,
+        req: HardwareRequest,
+    ) -> Result<HardwareResponse, HardwareControlError> {
+        #[cfg(windows)]
+        {
             use windows_sys::Win32::Foundation::{
                 CloseHandle, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, GetLastError,
                 INVALID_HANDLE_VALUE,
@@ -75,8 +95,10 @@ impl WindowsServiceClient {
             use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
             let pipe_name_wide: Vec<u16> =
-                PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+                pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
 
+            // SAFETY: `pipe_name_wide` is a null-terminated UTF-16 string and Win32 pipe/handle
+            // operations use valid pointers, lengths, and initialized handles closed on all paths.
             unsafe {
                 let mut handle = INVALID_HANDLE_VALUE;
                 for _ in 0..5 {
@@ -107,7 +129,7 @@ impl WindowsServiceClient {
                     let os_msg = std::io::Error::from_raw_os_error(err as i32);
                     tracing::error!(
                         function = "WindowsServiceClient::send_request",
-                        pipe = PIPE_NAME,
+                        pipe = pipe_name,
                         error_code = err,
                         error = %os_msg,
                         "CreateFileW failed to connect to hardware service named pipe (ensure zenomen-hw is running)"
@@ -133,7 +155,7 @@ impl WindowsServiceClient {
                     CloseHandle(handle);
                     tracing::error!(
                         function = "WindowsServiceClient::send_request",
-                        pipe = PIPE_NAME,
+                        pipe = pipe_name,
                         error_code = err,
                         error = %os_msg,
                         "WriteFile failed to write request to named pipe"
@@ -160,7 +182,7 @@ impl WindowsServiceClient {
                     let os_msg = std::io::Error::from_raw_os_error(err as i32);
                     tracing::error!(
                         function = "WindowsServiceClient::send_request",
-                        pipe = PIPE_NAME,
+                        pipe = pipe_name,
                         bytes_read,
                         error_code = err,
                         error = %os_msg,
@@ -175,7 +197,7 @@ impl WindowsServiceClient {
                     decode_frame(&rx_buf[..bytes_read as usize]).map_err(|e| {
                         tracing::error!(
                             function = "WindowsServiceClient::send_request",
-                            pipe = PIPE_NAME,
+                            pipe = pipe_name,
                             bytes_read,
                             error = %e,
                             "Failed to decode response frame from named pipe"
@@ -187,7 +209,7 @@ impl WindowsServiceClient {
         }
         #[cfg(not(windows))]
         {
-            let _ = req;
+            let _ = (pipe_name, req);
             Err(HardwareControlError::ConnectionFailed(
                 "Windows named pipe is unavailable on this platform".to_string(),
             ))

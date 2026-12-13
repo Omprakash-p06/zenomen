@@ -3236,13 +3236,21 @@ fn test_8a3d_apply_preset_partial_failure_reconciles_confirmed_fan_state() {
 }
 
 #[test]
-fn test_8a3d_standalone_set_fan_mode_auto_refuses_unsafe_reset() {
+fn test_8a3d_standalone_set_fan_mode_auto_uses_safe_balanced_restore() {
     let board = resolve_board_profile("8A3D").unwrap();
     let validation = BoardValidation::new_verified("8A3D", "F.22");
 
     let adapter = std::sync::Arc::new(FakeWmiAdapter::new(true));
-    // Pre-read reports max fan is on (0x01)
+    // 1. Pre-read reports max fan is on (0x01)
     adapter.expect_call(fan_mode_response(0x01));
+    // 2. Disable max fan (0x27=0)
+    adapter.expect_call(write_ack());
+    // 3. Arm firmware window (0x10)
+    adapter.expect_call(fan_count_response(2));
+    // 4. Reapply Balanced thermal profile (0x1A [0xFF, 0x00])
+    adapter.expect_call(write_ack());
+    // 5. Post-write readback confirms auto (0x00)
+    adapter.expect_call(fan_mode_response(0x00));
 
     let conn = HpWmiConnection::from_adapter_for_board(adapter.clone(), "8A3D");
 
@@ -3251,31 +3259,26 @@ fn test_8a3d_standalone_set_fan_mode_auto_refuses_unsafe_reset() {
     };
     let resp = handle_request(req, &board, Some(&validation), &conn);
 
-    match resp {
-        HardwareResponse::Error(msg) => {
-            assert!(
-                msg.contains("EC thermal profile"),
-                "Expected message explaining EC thermal profile restore requirement, got: {msg}"
-            );
-            assert!(
-                msg.contains("refused"),
-                "Expected message stating unsafe reset is refused, got: {msg}"
-            );
-        }
-        other => {
-            panic!("Expected Error response for unknown profile standalone auto fan, got {other:?}")
-        }
-    }
+    assert!(
+        matches!(resp, HardwareResponse::FanModeSet(ref m) if m == "auto"),
+        "Expected FanModeSet(\"auto\") via safe Balanced EC restore, got {resp:?}"
+    );
 
     // Zero 0x2E calls submitted
     let calls = adapter.recorded_calls();
     for (i, call) in calls.iter().enumerate() {
         assert_ne!(
-            call.command,
+            call.command_type,
             victus_s::FAN_LEVEL_SET_QUERY,
             "Step {i}: 0x2E was called on board 8A3D!"
         );
     }
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.command_type == commands::PERFORMANCE_MODE),
+        "Expected 0x1A thermal profile restore call"
+    );
 }
 
 #[test]
@@ -3317,4 +3320,58 @@ fn test_resolve_service_exe_path_and_quoting() {
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_overlapped_named_pipe_roundtrip_and_prompt_shutdown() {
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+    use std::time::{Duration, Instant};
+    use zenomen::service::windows::client::WindowsServiceClient;
+    use zenomen::service::windows::server::run_pipe_server_at;
+
+    let pipe_name = format!(r"\\.\pipe\ZenOmen.Test.{}", std::process::id());
+    let stop_signal = Arc::new(AtomicBool::new(false));
+    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+
+    let srv_pipe = pipe_name.clone();
+    let srv_stop = Arc::clone(&stop_signal);
+    let server_handle = std::thread::spawn(move || {
+        let on_ready = || {
+            let _ = ready_tx.send(());
+        };
+        run_pipe_server_at(&srv_pipe, srv_stop, Some(&on_ready))
+    });
+
+    ready_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("overlapped test pipe server must become ready");
+
+    let client = WindowsServiceClient::new();
+    let resp1 = client
+        .send_request_to(&pipe_name, HardwareRequest::GetPowerProfiles)
+        .expect("first overlapped named-pipe roundtrip must succeed");
+    assert!(
+        matches!(resp1, HardwareResponse::PowerProfiles(_)),
+        "expected PowerProfiles response, got {resp1:?}"
+    );
+
+    let resp2 = client
+        .send_request_to(&pipe_name, HardwareRequest::GetServiceMemory)
+        .expect("second sequential named-pipe roundtrip must succeed");
+    assert!(
+        matches!(resp2, HardwareResponse::ServiceMemory(ref info) if info.available),
+        "expected available ServiceMemory response, got {resp2:?}"
+    );
+
+    let stop_started = Instant::now();
+    stop_signal.store(true, std::sync::atomic::Ordering::SeqCst);
+    let server_res = server_handle.join().expect("server thread must not panic");
+    assert!(
+        server_res.is_ok(),
+        "server must exit cleanly: {server_res:?}"
+    );
+    assert!(
+        stop_started.elapsed() < Duration::from_secs(2),
+        "overlapped ConnectNamedPipe must unblock promptly on stop_signal"
+    );
 }

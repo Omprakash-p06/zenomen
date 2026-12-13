@@ -72,6 +72,7 @@ pub struct DisplayChangeResult {
 
 /// Query the primary active display device attached to the Windows desktop.
 pub fn get_primary_display() -> Result<DisplayInfo, DisplayError> {
+    // SAFETY: `DISPLAY_DEVICEW` is zero-initialized with `cb` set and enumerated with null-terminated buffers.
     unsafe {
         let mut dev: DISPLAY_DEVICEW = zeroed();
         dev.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
@@ -120,6 +121,7 @@ pub fn is_refresh_rate_supported(target_hz: u32) -> Result<bool, DisplayError> {
 /// Modifies only `dmDisplayFrequency` while strictly preserving width, height,
 /// orientation, bit depth, and scaling.
 pub fn set_refresh_rate(target_hz: u32) -> Result<DisplayChangeResult, DisplayError> {
+    // SAFETY: `DISPLAY_DEVICEW` and `DEVMODEW` are zero-initialized with size fields set before Win32 display API calls.
     unsafe {
         let mut dev: DISPLAY_DEVICEW = zeroed();
         dev.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
@@ -250,11 +252,13 @@ pub fn set_refresh_rate(target_hz: u32) -> Result<DisplayChangeResult, DisplayEr
     }
 }
 
+// SAFETY: `dev_name` must be a valid 32-char UTF-16 null-terminated display device name.
 unsafe fn query_display_info(
     dev_name: &[u16; 32],
     device_name_str: String,
     is_primary: bool,
 ) -> Result<DisplayInfo, DisplayError> {
+    // SAFETY: Caller guarantees `dev_name` is a valid Win32 display device name and `current_mode` has `dmSize` set.
     unsafe {
         let mut current_mode: DEVMODEW = zeroed();
         current_mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
@@ -279,11 +283,13 @@ unsafe fn query_display_info(
     }
 }
 
+// SAFETY: `dev_name` must be a valid 32-char UTF-16 null-terminated display device name.
 unsafe fn enumerate_supported_refresh_rates(
     dev_name: &[u16; 32],
     target_width: u32,
     target_height: u32,
 ) -> Vec<u32> {
+    // SAFETY: Caller guarantees `dev_name` is a valid Win32 display device name and `mode` has `dmSize` set.
     unsafe {
         let mut rates = Vec::new();
         let mut mode_idx = 0;

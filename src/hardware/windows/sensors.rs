@@ -44,6 +44,7 @@ pub fn read_acpi_thermal_zone_temp() -> Option<f32> {
     };
 
     let mut query: isize = 0;
+    // SAFETY: `query` is a valid out-pointer for `PdhOpenQueryW`.
     let status = unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) };
     if status != 0 {
         return None;
@@ -83,8 +84,10 @@ pub fn read_acpi_thermal_zone_temp() -> Option<f32> {
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-        let add_status =
-            unsafe { PdhAddEnglishCounterW(query, path_utf16.as_ptr(), 0, &mut counter) };
+        let add_status = {
+            // SAFETY: `query` is a valid PDH query handle and `path_utf16` is null-terminated UTF-16.
+            unsafe { PdhAddEnglishCounterW(query, path_utf16.as_ptr(), 0, &mut counter) }
+        };
         if add_status == 0 {
             is_high_precision = candidate.is_high_precision;
             counter_added = true;
@@ -93,25 +96,31 @@ pub fn read_acpi_thermal_zone_temp() -> Option<f32> {
     }
 
     if !counter_added {
+        // SAFETY: `query` is a valid PDH query handle closed once here.
         unsafe {
             PdhCloseQuery(query);
         }
         return None;
     }
 
+    // SAFETY: `query` is a valid PDH query handle with an added counter.
     let collect_status = unsafe { PdhCollectQueryData(query) };
     if collect_status != 0 {
+        // SAFETY: `query` is a valid PDH query handle closed once here.
         unsafe {
             PdhCloseQuery(query);
         }
         return None;
     }
 
+    // SAFETY: `PDH_FMT_COUNTERVALUE` is C POD safe to zero-initialize.
     let mut value: PDH_FMT_COUNTERVALUE = unsafe { std::mem::zeroed() };
+    // SAFETY: `counter` is a valid PDH counter handle and `value` is a valid out-pointer.
     let fmt_status = unsafe {
         PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, std::ptr::null_mut(), &mut value)
     };
 
+    // SAFETY: `query` is a valid PDH query handle closed once here.
     unsafe {
         PdhCloseQuery(query);
     }
@@ -120,6 +129,7 @@ pub fn read_acpi_thermal_zone_temp() -> Option<f32> {
         return None;
     }
 
+    // SAFETY: `PdhGetFormattedCounterValue` succeeded with `PDH_FMT_DOUBLE`, initializing `doubleValue`.
     let raw = unsafe { value.Anonymous.doubleValue };
     if raw <= 0.0 {
         return None;

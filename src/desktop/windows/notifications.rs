@@ -20,6 +20,7 @@ pub fn show_notification_with_hwnd(
 ) -> Result<(), DesktopError> {
     #[cfg(target_os = "windows")]
     {
+        // SAFETY: `NOTIFYICONDATAW` is a C POD struct safe to zero-initialize.
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         nid.hWnd = hwnd as windows_sys::Win32::Foundation::HWND;
@@ -37,6 +38,7 @@ pub fn show_notification_with_hwnd(
         let copy_len = msg_utf16.len().min(nid.szInfo.len() - 1);
         nid.szInfo[..copy_len].copy_from_slice(&msg_utf16[..copy_len]);
 
+        // SAFETY: `nid` is fully initialized with `cbSize` set and null-terminated UTF-16 buffers.
         let success = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
 
         if success == 0 {

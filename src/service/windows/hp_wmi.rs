@@ -297,6 +297,7 @@ impl RealWmiAdapter {
         use std::ffi::c_void;
         use std::ptr::null_mut;
 
+        // SAFETY: COM is initialized on this thread and all WMI COM pointers are managed by `ComPtr` / released on error.
         unsafe {
             // 1. Initialise COM for this thread.
             let hr = CoInitializeEx(null_mut(), 0); // COINIT_MULTITHREADED = 0
@@ -423,6 +424,7 @@ impl WmiAdapter for RealWmiAdapter {
 /// `obj` must be a live `IWbemClassObject` interface obtained from WMI, and the
 /// owning [`crate::service::windows::wmi_ffi::ComPtr`] must outlive this call.
 #[cfg(windows)]
+// SAFETY: `obj` is a live `IWbemClassObject` interface pointer whose owning `ComPtr` outlives this call.
 pub(crate) unsafe fn put_property(
     obj: *mut *const crate::service::windows::wmi_ffi::IWbemClassObjectVtbl,
     name: &str,
@@ -487,6 +489,7 @@ impl RealWmiAdapter {
         let method_name = method_for_output_size(out_size);
         let method_bstr = Bstr::new(method_name);
 
+        // SAFETY: COM is initialized for this thread, BSTR/VARIANT/SAFEARRAY lifetimes are RAII-managed, and WMI COM pointers are checked before use.
         unsafe {
             // 1. Create IWbemLocator and connect to ROOT\WMI.
             let mut locator_raw: *mut c_void = null_mut();

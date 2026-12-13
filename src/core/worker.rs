@@ -582,7 +582,10 @@ pub fn spawn_monitoring_worker(
 
             tracing::info!("monitoring worker stopped");
         })
-        .expect("spawning monitoring worker thread must succeed")
+        .unwrap_or_else(|err| {
+            tracing::error!(error = %err, "Failed to spawn monitoring worker thread");
+            std::process::abort();
+        })
 }
 
 /// Sample telemetry from the provider and forward the snapshot to the event sender.

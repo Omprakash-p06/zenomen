@@ -194,7 +194,7 @@ pub struct NvidiaSampler {
     wake: mpsc::SyncSender<()>,
     /// Kept so the watcher lives as long as the provider. Dropping the sender
     /// ends it; the handle itself is only held for that lifetime.
-    _thread: JoinHandle<()>,
+    _thread: Option<JoinHandle<()>>,
 }
 
 impl NvidiaSampler {
@@ -211,7 +211,7 @@ impl NvidiaSampler {
         let (wake, requests) = mpsc::sync_channel::<()>(1);
         let slot = Arc::clone(&latest);
 
-        let thread = std::thread::Builder::new()
+        let thread = match std::thread::Builder::new()
             .name("zenomen-nv-watch".to_string())
             .spawn(move || {
                 // Ends when the provider drops the sender.
@@ -222,8 +222,13 @@ impl NvidiaSampler {
                     let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
                     *guard = Some((Instant::now(), sample));
                 }
-            })
-            .expect("spawning the nvidia-smi watcher must succeed");
+            }) {
+            Ok(handle) => Some(handle),
+            Err(err) => {
+                tracing::warn!(error = %err, "Failed to spawn nvidia-smi watcher thread");
+                None
+            }
+        };
 
         Self {
             latest,

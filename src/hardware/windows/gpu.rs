@@ -66,11 +66,14 @@ pub fn enumerate_gpu_adapters() -> Vec<GpuAdapterInfo> {
         use windows_sys::Win32::Foundation::FreeLibrary;
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 
+        // SAFETY: `CreateDXGIFactory1` Win32 system ABI function pointer signature.
         type CreateDXGIFactory1Fn = unsafe extern "system" fn(
             riid: *const std::ffi::c_void,
             factory: *mut *mut std::ffi::c_void,
         ) -> i32;
 
+        // SAFETY: `LoadLibraryA`, `GetProcAddress`, COM vtable calls on `IDXGIFactory1`/`IDXGIAdapter1`,
+        // and `FreeLibrary` are called with valid pointers and released before returning.
         unsafe {
             let dxgi_dll = LoadLibraryA(c"dxgi.dll".as_ptr() as *const u8);
             if dxgi_dll.is_null() {
@@ -84,7 +87,8 @@ pub fn enumerate_gpu_adapters() -> Vec<GpuAdapterInfo> {
                 return Vec::new();
             };
 
-            let create_factory_fn: CreateDXGIFactory1Fn = std::mem::transmute(create_factory);
+            let create_factory_fn: CreateDXGIFactory1Fn =
+                *((&raw const create_factory) as *const CreateDXGIFactory1Fn);
 
             // IID_IDXGIFactory1: 770aae78-f26f-4dba-a829-253c83d1b387
             let iid_idxgi_factory1: [u8; 16] = [
@@ -106,15 +110,17 @@ pub fn enumerate_gpu_adapters() -> Vec<GpuAdapterInfo> {
             // 0: QueryInterface, 1: AddRef, 2: Release
             // ... EnumAdapters1 is at index 12
             let vtable = *(factory_ptr as *const *const usize);
+            // SAFETY: `IDXGIFactory1::EnumAdapters1` COM vtable slot signature.
             type EnumAdapters1Fn = unsafe extern "system" fn(
                 this: *mut std::ffi::c_void,
                 adapter_index: u32,
                 adapter: *mut *mut std::ffi::c_void,
             ) -> i32;
+            // SAFETY: `IUnknown::Release` COM vtable slot signature.
             type ReleaseFn = unsafe extern "system" fn(this: *mut std::ffi::c_void) -> u32;
 
-            let enum_adapters1: EnumAdapters1Fn = std::mem::transmute(*vtable.add(12));
-            let factory_release: ReleaseFn = std::mem::transmute(*vtable.add(2));
+            let enum_adapters1: EnumAdapters1Fn = *(vtable.add(12) as *const EnumAdapters1Fn);
+            let factory_release: ReleaseFn = *(vtable.add(2) as *const ReleaseFn);
 
             let mut adapters = Vec::new();
             let mut index = 0u32;
@@ -129,15 +135,13 @@ pub fn enumerate_gpu_adapters() -> Vec<GpuAdapterInfo> {
                 // IDXGIAdapter1 vtable:
                 // ... GetDesc1 is at index 10
                 let adapter_vtable = *(adapter_ptr as *const *const usize);
+                // SAFETY: `IDXGIAdapter1::GetDesc1` COM vtable slot signature.
                 type GetDesc1Fn = unsafe extern "system" fn(
                     this: *mut std::ffi::c_void,
                     desc: *mut DxgiAdapterDesc1,
                 ) -> i32;
-                type AdapterReleaseFn =
-                    unsafe extern "system" fn(this: *mut std::ffi::c_void) -> u32;
-
-                let get_desc1: GetDesc1Fn = std::mem::transmute(*adapter_vtable.add(10));
-                let adapter_release: AdapterReleaseFn = std::mem::transmute(*adapter_vtable.add(2));
+                let get_desc1: GetDesc1Fn = *(adapter_vtable.add(10) as *const GetDesc1Fn);
+                let adapter_release: ReleaseFn = *(adapter_vtable.add(2) as *const ReleaseFn);
 
                 let mut desc: DxgiAdapterDesc1 = std::mem::zeroed();
                 if get_desc1(adapter_ptr, &mut desc) >= 0 {
@@ -209,6 +213,7 @@ impl GpuPerformanceCollector {
             use windows_sys::Win32::System::Performance::{PdhAddEnglishCounterW, PdhOpenQueryW};
 
             let mut query: isize = 0;
+            // SAFETY: `query` is a valid out-pointer for `PdhOpenQueryW`.
             let status = unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) };
             if status != 0 {
                 return Self {
@@ -225,10 +230,13 @@ impl GpuPerformanceCollector {
                 .collect();
 
             let mut counter: isize = 0;
-            let counter_status =
-                unsafe { PdhAddEnglishCounterW(query, counter_path.as_ptr(), 0, &mut counter) };
+            let counter_status = {
+                // SAFETY: `query` is a valid PDH query handle and `counter_path` is null-terminated UTF-16.
+                unsafe { PdhAddEnglishCounterW(query, counter_path.as_ptr(), 0, &mut counter) }
+            };
 
             if counter_status != 0 {
+                // SAFETY: `query` is a valid PDH query handle being closed on error.
                 unsafe {
                     windows_sys::Win32::System::Performance::PdhCloseQuery(query);
                 }
@@ -240,6 +248,7 @@ impl GpuPerformanceCollector {
             }
 
             // Perform initial sample collection to establish delta baseline
+            // SAFETY: `query` is a valid PDH query handle.
             unsafe {
                 windows_sys::Win32::System::Performance::PdhCollectQueryData(query);
             }
@@ -269,12 +278,15 @@ impl GpuPerformanceCollector {
                 return None;
             }
 
+            // SAFETY: `self.query` is a valid PDH query handle while `self.is_valid` is true.
             let collect_status = unsafe { PdhCollectQueryData(self.query) };
             if collect_status != 0 {
                 return None;
             }
 
+            // SAFETY: `PDH_FMT_COUNTERVALUE` is a C POD union/struct safe to zero-initialize.
             let mut value: PDH_FMT_COUNTERVALUE = unsafe { std::mem::zeroed() };
+            // SAFETY: `self.counter` is a valid PDH counter handle and `value` is a valid out-pointer.
             let status = unsafe {
                 PdhGetFormattedCounterValue(
                     self.counter,
@@ -288,6 +300,7 @@ impl GpuPerformanceCollector {
                 return None;
             }
 
+            // SAFETY: `PdhGetFormattedCounterValue` succeeded with `PDH_FMT_DOUBLE`, initializing `doubleValue`.
             let val = unsafe { value.Anonymous.doubleValue };
             if val.is_nan() || val < 0.0 {
                 None
@@ -313,6 +326,7 @@ impl Drop for GpuPerformanceCollector {
         #[cfg(windows)]
         {
             if self.is_valid && self.query != 0 {
+                // SAFETY: `self.query` is a valid PDH query handle owned by `self` and closed once on drop.
                 unsafe {
                     windows_sys::Win32::System::Performance::PdhCloseQuery(self.query);
                 }

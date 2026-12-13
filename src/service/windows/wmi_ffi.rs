@@ -161,6 +161,7 @@ impl VARIANT {
 }
 
 #[link(name = "ole32")]
+// SAFETY: Standard Windows `ole32.dll` COM initialization and instantiation FFI imports.
 unsafe extern "system" {
     pub fn CoInitializeEx(pvReserved: *const c_void, dwCoInit: u32) -> HRESULT;
     pub fn CoUninitialize();
@@ -185,6 +186,7 @@ unsafe extern "system" {
 }
 
 #[link(name = "oleaut32")]
+// SAFETY: Standard Windows `oleaut32.dll` BSTR, SAFEARRAY, VARIANT, and IErrorInfo FFI imports.
 unsafe extern "system" {
     pub fn SysAllocString(psz: *const u16) -> *mut u16;
     pub fn SysFreeString(bstrString: *mut u16);
@@ -200,19 +202,24 @@ unsafe extern "system" {
 }
 
 /// Minimal `IErrorInfo` vtable — only `GetDescription` is needed for diagnostics.
+// SAFETY: COM `IErrorInfo::GetDescription` vtable slot signature.
+pub type GetDescFn = unsafe extern "system" fn(this: *mut c_void, desc: *mut *mut u16) -> HRESULT;
+
 #[repr(C)]
 pub struct IErrorInfoVtbl {
+    // SAFETY: COM `IUnknown::QueryInterface` vtable slot.
     pub QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
         riid: *const GUID,
         ppvObject: *mut *mut c_void,
     ) -> HRESULT,
+    // SAFETY: COM `IUnknown::AddRef` vtable slot.
     pub AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IUnknown::Release` vtable slot.
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
     pub GetGUID: usize,
     pub GetSource: usize,
-    pub GetDescription:
-        unsafe extern "system" fn(this: *mut c_void, pbstrDescription: *mut *mut u16) -> HRESULT,
+    pub GetDescription: GetDescFn,
     pub GetHelpFile: usize,
     pub GetHelpContext: usize,
 }
@@ -222,6 +229,7 @@ pub struct IErrorInfoVtbl {
 /// Call this immediately after a failing COM call: the error object is owned by
 /// the thread and is consumed by `GetErrorInfo`.
 pub fn last_error_description() -> Option<String> {
+    // SAFETY: `GetErrorInfo` returns a thread-owned `IErrorInfo` pointer released before returning.
     unsafe {
         let mut info: *mut c_void = null_mut();
         if GetErrorInfo(0, &mut info) != S_OK || info.is_null() {
@@ -248,24 +256,31 @@ pub fn last_error_description() -> Option<String> {
 
 #[repr(C)]
 pub struct IUnknownVtbl {
+    // SAFETY: COM `IUnknown::QueryInterface` vtable slot.
     pub QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
         riid: *const GUID,
         ppvObject: *mut *mut c_void,
     ) -> HRESULT,
+    // SAFETY: COM `IUnknown::AddRef` vtable slot.
     pub AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IUnknown::Release` vtable slot.
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
 }
 
 #[repr(C)]
 pub struct IWbemLocatorVtbl {
+    // SAFETY: COM `IUnknown::QueryInterface` vtable slot.
     pub QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
         riid: *const GUID,
         ppvObject: *mut *mut c_void,
     ) -> HRESULT,
+    // SAFETY: COM `IUnknown::AddRef` vtable slot.
     pub AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IUnknown::Release` vtable slot.
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IWbemLocator::ConnectServer` vtable slot.
     pub ConnectServer: unsafe extern "system" fn(
         this: *mut c_void,
         strNetworkResource: *const u16,
@@ -281,16 +296,20 @@ pub struct IWbemLocatorVtbl {
 
 #[repr(C)]
 pub struct IWbemServicesVtbl {
+    // SAFETY: COM `IUnknown::QueryInterface` vtable slot.
     pub QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
         riid: *const GUID,
         ppvObject: *mut *mut c_void,
     ) -> HRESULT,
+    // SAFETY: COM `IUnknown::AddRef` vtable slot.
     pub AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IUnknown::Release` vtable slot.
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
     pub OpenNamespace: usize,
     pub CancelAsyncCall: usize,
     pub QueryObjectSink: usize,
+    // SAFETY: COM `IWbemServices::GetObject` vtable slot.
     pub GetObject: unsafe extern "system" fn(
         this: *mut c_void,
         strObjectPath: *const u16,
@@ -310,6 +329,7 @@ pub struct IWbemServicesVtbl {
     pub PutInstanceAsync: usize,
     pub DeleteInstance: usize,
     pub DeleteInstanceAsync: usize,
+    // SAFETY: COM `IWbemServices::CreateInstanceEnum` vtable slot.
     pub CreateInstanceEnum: unsafe extern "system" fn(
         this: *mut c_void,
         strFilter: *const u16,
@@ -318,6 +338,7 @@ pub struct IWbemServicesVtbl {
         ppEnum: *mut *mut c_void,
     ) -> HRESULT,
     pub CreateInstanceEnumAsync: usize,
+    // SAFETY: COM `IWbemServices::ExecQuery` vtable slot.
     pub ExecQuery: unsafe extern "system" fn(
         this: *mut c_void,
         strQueryLanguage: *const u16,
@@ -329,6 +350,7 @@ pub struct IWbemServicesVtbl {
     pub ExecQueryAsync: usize,
     pub ExecNotificationQuery: usize,
     pub ExecNotificationQueryAsync: usize,
+    // SAFETY: COM `IWbemServices::ExecMethod` vtable slot.
     pub ExecMethod: unsafe extern "system" fn(
         this: *mut c_void,
         strObjectPath: *const u16,
@@ -344,14 +366,18 @@ pub struct IWbemServicesVtbl {
 
 #[repr(C)]
 pub struct IWbemClassObjectVtbl {
+    // SAFETY: COM `IUnknown::QueryInterface` vtable slot.
     pub QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
         riid: *const GUID,
         ppvObject: *mut *mut c_void,
     ) -> HRESULT,
+    // SAFETY: COM `IUnknown::AddRef` vtable slot.
     pub AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IUnknown::Release` vtable slot.
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
     pub GetQualifierSet: usize,
+    // SAFETY: COM `IWbemClassObject::Get` vtable slot.
     pub Get: unsafe extern "system" fn(
         this: *mut c_void,
         wszName: *const u16,
@@ -360,6 +386,7 @@ pub struct IWbemClassObjectVtbl {
         pType: *mut i32,
         plFlavor: *mut i32,
     ) -> HRESULT,
+    // SAFETY: COM `IWbemClassObject::Put` vtable slot.
     pub Put: unsafe extern "system" fn(
         this: *mut c_void,
         wszName: *const u16,
@@ -376,6 +403,7 @@ pub struct IWbemClassObjectVtbl {
     pub Clone: usize,
     pub GetObjectText: usize,
     pub SpawnDerivedClass: usize,
+    // SAFETY: COM `IWbemClassObject::SpawnInstance` vtable slot.
     pub SpawnInstance: unsafe extern "system" fn(
         this: *mut c_void,
         lFlags: i32,
@@ -384,6 +412,7 @@ pub struct IWbemClassObjectVtbl {
     pub CompareTo: usize,
     pub GetPropertyOrigin: usize,
     pub InheritsFrom: usize,
+    // SAFETY: COM `IWbemClassObject::GetMethod` vtable slot.
     pub GetMethod: unsafe extern "system" fn(
         this: *mut c_void,
         wszName: *const u16,
@@ -402,14 +431,18 @@ pub struct IWbemClassObjectVtbl {
 
 #[repr(C)]
 pub struct IEnumWbemClassObjectVtbl {
+    // SAFETY: COM `IUnknown::QueryInterface` vtable slot.
     pub QueryInterface: unsafe extern "system" fn(
         this: *mut c_void,
         riid: *const GUID,
         ppvObject: *mut *mut c_void,
     ) -> HRESULT,
+    // SAFETY: COM `IUnknown::AddRef` vtable slot.
     pub AddRef: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    // SAFETY: COM `IUnknown::Release` vtable slot.
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
     pub Reset: usize,
+    // SAFETY: COM `IEnumWbemClassObject::Next` vtable slot.
     pub Next: unsafe extern "system" fn(
         this: *mut c_void,
         lTimeout: i32,
@@ -434,6 +467,7 @@ impl<T> ComPtr<T> {
     ///
     /// The caller must ensure that `ptr` is either null or a valid COM interface pointer
     /// whose first field points to an `IUnknownVtbl`.
+    // SAFETY: Caller guarantees `ptr` is null or a valid COM pointer with `IUnknownVtbl`.
     pub unsafe fn from_raw(ptr: *mut T) -> Self {
         Self { ptr }
     }
@@ -450,6 +484,7 @@ impl<T> ComPtr<T> {
 impl<T> Drop for ComPtr<T> {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: `self.ptr` is a valid non-null COM pointer whose vtable starts with `IUnknownVtbl`.
             unsafe {
                 let unk = self.ptr as *mut *const IUnknownVtbl;
                 ((*(*unk)).Release)(self.ptr as *mut c_void);
@@ -467,6 +502,7 @@ pub struct Bstr {
 impl Bstr {
     pub fn new(s: &str) -> Self {
         let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is a null-terminated UTF-16 string passed to `SysAllocString`.
         let ptr = unsafe { SysAllocString(wide.as_ptr()) };
         Self { ptr }
     }
@@ -479,6 +515,7 @@ impl Bstr {
 impl Drop for Bstr {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: `self.ptr` was allocated by `SysAllocString` and is freed once on drop.
             unsafe { SysFreeString(self.ptr) };
             self.ptr = null_mut();
         }
@@ -493,6 +530,7 @@ pub struct ScopedVariant {
 impl ScopedVariant {
     pub fn empty() -> Self {
         let mut v = VARIANT::empty();
+        // SAFETY: `v` is a valid mutable `VARIANT` initialized by `VariantInit`.
         unsafe { VariantInit(&mut v) };
         Self { inner: v }
     }
@@ -517,8 +555,10 @@ impl ScopedVariant {
     ///
     /// The caller must ensure `punk` is null or a valid COM interface pointer
     /// whose first field points to an `IUnknownVtbl`.
+    // SAFETY: Caller guarantees `punk` is null or a valid COM pointer with `IUnknownVtbl`.
     pub unsafe fn from_unknown(punk: *mut c_void) -> Self {
         if !punk.is_null() {
+            // SAFETY: `punk` is a valid non-null COM pointer whose vtable starts with `IUnknownVtbl`.
             unsafe {
                 let unk = punk as *mut *const IUnknownVtbl;
                 ((*(*unk)).AddRef)(punk);
@@ -553,6 +593,7 @@ impl ScopedVariant {
             return None;
         }
         let sa = self.inner.data as *mut SAFEARRAY;
+        // SAFETY: `self.inner.vt == (VT_ARRAY | VT_UI1)` guarantees `sa` is a valid 1D byte `SAFEARRAY`.
         unsafe {
             let mut ubound: i32 = -1;
             let hr = SafeArrayGetUBound(sa, 1, &mut ubound);
@@ -580,6 +621,7 @@ impl ScopedVariant {
             return None;
         }
         let bstr = self.inner.data as *const u16;
+        // SAFETY: `self.inner.vt == VT_BSTR` guarantees `bstr` is a valid null-terminated UTF-16 BSTR.
         unsafe {
             let mut len = 0;
             while *bstr.add(len) != 0 {
@@ -593,6 +635,7 @@ impl ScopedVariant {
 
 impl Drop for ScopedVariant {
     fn drop(&mut self) {
+        // SAFETY: `self.inner` is a valid initialized `VARIANT` cleared once on drop.
         unsafe { VariantClear(&mut self.inner) };
     }
 }
@@ -606,11 +649,13 @@ pub fn create_byte_safearray(bytes: &[u8]) -> *mut SAFEARRAY {
         cElements: bytes.len() as u32,
         lLbound: 0,
     };
+    // SAFETY: `bound` describes a valid 1D `VT_UI1` SAFEARRAY.
     let sa = unsafe { SafeArrayCreate(VT_UI1, 1, &bound) };
     if sa.is_null() {
         return null_mut();
     }
     if !bytes.is_empty() {
+        // SAFETY: `sa` is a valid newly created `SAFEARRAY` of `bytes.len()` `u8` elements.
         unsafe {
             let mut sa_data: *mut c_void = null_mut();
             if SafeArrayAccessData(sa, &mut sa_data) == S_OK && !sa_data.is_null() {
