@@ -87,6 +87,7 @@ These Pull Request and branching rules apply **globally across the entire ZenOme
 - **Packaging & Asset Pipeline:**
   - Generate icons solely from the canonical 1024×1024 vector SVG (`data/icons/zenomen.svg`) via `scripts/branding/generate-branding.py`; never chain-downsample PNGs.
   - Maintain WiX Toolset pinned at `4.0.6` (MS-RL license) in `.github/workflows/release.yml` using `packaging/windows/wix/ZenOmen.wxs` and keep Linux/Windows release artifacts strictly isolated.
+  - **Release Signing (Mandatory):** Ensure `ZENOMEN_RELEASE_SIGNING_KEY` (Ed25519 private key) is configured in GitHub Actions Secrets before tagging a release so `.github/workflows/release.yml` signs `SHA256SUMS` into `SHA256SUMS.sig` (verified by `src/update/linux.rs` against the embedded Ed25519 public key); never commit private keys to the repository.
 
 ---
 

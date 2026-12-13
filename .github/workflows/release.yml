@@ -211,6 +211,22 @@ jobs:
           rm -f SHA256SUMS-linux.txt SHA256SUMS-windows.txt
           cat SHA256SUMS
 
+      - name: Sign Consolidated Checksums (Ed25519)
+        working-directory: artifacts
+        env:
+          ZENOMEN_RELEASE_SIGNING_KEY: ${{ secrets.ZENOMEN_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$ZENOMEN_RELEASE_SIGNING_KEY" ]; then
+            echo "ZENOMEN_RELEASE_SIGNING_KEY secret is not configured" >&2
+            exit 1
+          fi
+          key_file=$(mktemp)
+          chmod 600 "$key_file"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$ZENOMEN_RELEASE_SIGNING_KEY" > "$key_file"
+          openssl pkeyutl -sign -inkey "$key_file" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          ls -lh SHA256SUMS SHA256SUMS.sig
+
       # Generate the notes once into a file and publish exactly that file.
       # `generate_release_notes: true` on a re-run appends a second copy of the
       # same "What's Changed" block to an existing release, which is how the

@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use ring::digest::{Context, SHA256};
+use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
 use tempfile::NamedTempFile;
 
@@ -16,7 +17,15 @@ use super::{RELEASES_API, USER_AGENT, is_newer, normalize_version};
 const INSTALLED_GUI: &str = "/usr/bin/zenomen";
 const PACKAGEKIT: &str = "/usr/bin/pkcon";
 const MAX_ASSET_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+const ED25519_SIGNATURE_BYTES: usize = 64;
 const RELEASE_DOWNLOADS: &str = "https://github.com/Omprakash-p06/zenomen/releases/download/";
+
+/// Ed25519 public key corresponding to `ZENOMEN_RELEASE_SIGNING_KEY` (`zenomen-release.pub`).
+const RELEASE_SIGNING_PUBLIC_KEY: [u8; 32] = [
+    0xe8, 0x8e, 0x32, 0x94, 0x76, 0x91, 0x87, 0x7d, 0x59, 0x38, 0xd5, 0xbf, 0xb6, 0xf9, 0x45, 0x64,
+    0x68, 0x0f, 0xae, 0x08, 0x8c, 0x0b, 0xab, 0xa2, 0x80, 0x76, 0x8b, 0xe4, 0xf1, 0x0a, 0x12, 0xb6,
+];
 
 enum InstallTarget {
     Debian,
@@ -70,6 +79,23 @@ struct Asset {
     browser_download_url: String,
 }
 
+fn find_named_asset<'a>(
+    release: &'a Release,
+    filename: &str,
+    max_bytes: u64,
+) -> Result<&'a Asset, String> {
+    let expected_url = format!("{RELEASE_DOWNLOADS}{}/{filename}", release.tag_name);
+    release
+        .assets
+        .iter()
+        .find(|asset| {
+            asset.name == filename
+                && asset.browser_download_url == expected_url
+                && (1..=max_bytes).contains(&asset.size)
+        })
+        .ok_or_else(|| format!("Release does not contain a supported {filename} asset"))
+}
+
 fn select_asset<'a>(release: &'a Release, target: &InstallTarget) -> Result<&'a Asset, String> {
     let version = normalize_version(&release.tag_name).ok_or("Invalid release version")?;
     if release.tag_name != format!("v{version}") || !is_newer(&version, env!("CARGO_PKG_VERSION")) {
@@ -79,16 +105,7 @@ fn select_asset<'a>(release: &'a Release, target: &InstallTarget) -> Result<&'a 
         InstallTarget::Debian => format!("zenomen_{version}_amd64.deb"),
         InstallTarget::AppImage(_) => format!("ZenOmen-{version}-x86_64.AppImage"),
     };
-    let expected_url = format!("{RELEASE_DOWNLOADS}{}/{filename}", release.tag_name);
-    release
-        .assets
-        .iter()
-        .find(|asset| {
-            asset.name == filename
-                && asset.browser_download_url == expected_url
-                && (1..=MAX_ASSET_BYTES).contains(&asset.size)
-        })
-        .ok_or_else(|| format!("Release does not contain a supported {filename} asset"))
+    find_named_asset(release, &filename, MAX_ASSET_BYTES)
 }
 
 pub fn install_latest() -> Result<(), String> {
@@ -101,13 +118,14 @@ pub fn install_latest() -> Result<(), String> {
     let release: Release = serde_json::from_reader(response.into_reader().take(1024 * 1024))
         .map_err(|error| error.to_string())?;
     let asset = select_asset(&release, &target)?;
+    let expected_sha256 = resolve_signed_sha256(&release, asset)?;
     match target {
         InstallTarget::AppImage(path) => {
             let parent = path
                 .parent()
                 .ok_or("Cannot locate the AppImage directory")?;
             let mut download = NamedTempFile::new_in(parent).map_err(io_error)?;
-            download_asset(asset, download.as_file_mut())?;
+            download_asset(asset, &expected_sha256, download.as_file_mut())?;
             let permissions = fs::metadata(&path).map_err(io_error)?.permissions();
             download
                 .as_file()
@@ -124,7 +142,7 @@ pub fn install_latest() -> Result<(), String> {
             let directory = tempfile::tempdir().map_err(io_error)?;
             let path = directory.path().join(&asset.name);
             let mut file = fs::File::create(&path).map_err(io_error)?;
-            download_asset(asset, &mut file)?;
+            download_asset(asset, &expected_sha256, &mut file)?;
             drop(file);
             let status = Command::new(PACKAGEKIT)
                 .args(["--noninteractive", "install-local"])
@@ -149,19 +167,100 @@ pub fn install_latest() -> Result<(), String> {
     Ok(())
 }
 
-fn download_asset(asset: &Asset, file: &mut fs::File) -> Result<(), String> {
-    let expected = asset
+fn resolve_signed_sha256(release: &Release, asset: &Asset) -> Result<String, String> {
+    let manifest_asset = find_named_asset(release, "SHA256SUMS", MAX_MANIFEST_BYTES)?;
+    let sig_asset = find_named_asset(release, "SHA256SUMS.sig", ED25519_SIGNATURE_BYTES as u64)?;
+    let manifest_bytes = download_small_bytes(manifest_asset, MAX_MANIFEST_BYTES)?;
+    let sig_bytes = download_small_bytes(sig_asset, ED25519_SIGNATURE_BYTES as u64)?;
+    let signed_sha256 = verify_signed_manifest(
+        &manifest_bytes,
+        &sig_bytes,
+        &RELEASE_SIGNING_PUBLIC_KEY,
+        &asset.name,
+    )?;
+
+    if let Some(api_digest) = asset
         .digest
         .as_deref()
         .and_then(|value| value.strip_prefix("sha256:"))
         .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or("The release asset is missing a valid SHA-256 digest")?;
+        && !api_digest.eq_ignore_ascii_case(&signed_sha256)
+    {
+        return Err("GitHub release digest disagrees with signed SHA256SUMS".into());
+    }
+
+    Ok(signed_sha256)
+}
+
+fn download_small_bytes(asset: &Asset, max_bytes: u64) -> Result<Vec<u8>, String> {
+    if asset.size > max_bytes {
+        return Err(format!("Asset {} exceeds size limit", asset.name));
+    }
+    let response = ureq::get(&asset.browser_download_url)
+        .set("User-Agent", USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .call()
+        .map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(asset.size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() as u64 != asset.size {
+        return Err(format!(
+            "Downloaded size mismatch for {} (expected {}, got {})",
+            asset.name,
+            asset.size,
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn verify_signed_manifest(
+    manifest_bytes: &[u8],
+    signature_bytes: &[u8],
+    public_key: &[u8; 32],
+    target_filename: &str,
+) -> Result<String, String> {
+    if signature_bytes.len() != ED25519_SIGNATURE_BYTES {
+        return Err("Invalid Ed25519 signature length for SHA256SUMS.sig".into());
+    }
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(manifest_bytes, signature_bytes)
+        .map_err(|_| "Release signature verification failed for SHA256SUMS".to_string())?;
+
+    let manifest = std::str::from_utf8(manifest_bytes)
+        .map_err(|_| "Signed SHA256SUMS is not valid UTF-8".to_string())?;
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((hash, rest)) = trimmed.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let filename = rest.trim_start().trim_start_matches('*');
+        if filename == target_filename
+            && hash.len() == 64
+            && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Ok(hash.to_ascii_lowercase());
+        }
+    }
+    Err(format!(
+        "Signed SHA256SUMS does not contain an entry for {target_filename}"
+    ))
+}
+
+fn download_asset(asset: &Asset, expected_sha256: &str, file: &mut fs::File) -> Result<(), String> {
     let response = ureq::get(&asset.browser_download_url)
         .set("User-Agent", USER_AGENT)
         .timeout(Duration::from_secs(180))
         .call()
         .map_err(|error| error.to_string())?;
-    verify_stream(response.into_reader(), file, asset.size, expected)
+    verify_stream(response.into_reader(), file, asset.size, expected_sha256)
 }
 
 fn verify_stream(
@@ -235,5 +334,45 @@ mod tests {
             .browser_download_url
             .replace_range(..8, "http://");
         assert!(select_asset(&release, &InstallTarget::Debian).is_err());
+    }
+
+    #[test]
+    fn signed_manifest_verifies_and_rejects_tampering() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+        let keypair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("keypair");
+        let pubkey: [u8; 32] = keypair.public_key().as_ref().try_into().expect("32 bytes");
+
+        let manifest = b"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  zenomen_1.1.0_amd64.deb\n";
+        let sig = keypair.sign(manifest);
+
+        let extracted =
+            verify_signed_manifest(manifest, sig.as_ref(), &pubkey, "zenomen_1.1.0_amd64.deb")
+                .expect("valid signature");
+        assert_eq!(
+            extracted,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+
+        // Tampered manifest fails verification.
+        let tampered = b"0000000000000000000000000000000000000000000000000000000000000000  zenomen_1.1.0_amd64.deb\n";
+        assert!(
+            verify_signed_manifest(tampered, sig.as_ref(), &pubkey, "zenomen_1.1.0_amd64.deb")
+                .is_err()
+        );
+
+        // Wrong embedded key fails verification.
+        assert!(
+            verify_signed_manifest(
+                manifest,
+                sig.as_ref(),
+                &RELEASE_SIGNING_PUBLIC_KEY,
+                "zenomen_1.1.0_amd64.deb"
+            )
+            .is_err()
+        );
     }
 }

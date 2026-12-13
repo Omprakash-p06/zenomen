@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Ed25519 cryptographic signing for consolidated `SHA256SUMS` (`SHA256SUMS.sig`) in `.github/workflows/release.yml` and embedded public-key signature verification in Linux in-app updates (`src/update/linux.rs`).
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
