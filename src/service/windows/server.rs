@@ -15,6 +15,27 @@ use crate::service::windows::profiles::{BoardProfile, BoardValidation};
 use crate::service::windows::protocol::{HardwareRequest, HardwareResponse};
 use crate::service::windows::victus_s;
 
+/// Apply fan mode (`"auto"` or `"max"`) using board-safe EC thermal restoration on boards like 8A3D.
+fn set_fan_mode_for_board(
+    conn: &HpWmiConnection,
+    mode: &str,
+) -> Result<String, HardwareControlError> {
+    let board_id = conn.board_id().unwrap_or("unknown");
+    if mode.trim().eq_ignore_ascii_case("auto")
+        && victus_s::requires_thermal_profile_restore(board_id)
+    {
+        hp_wmi::set_fan_mode_with_target(
+            conn,
+            "auto",
+            Some(victus_s::ProfileRestoreTarget::SafeFallback(
+                victus_s::ThermalProfile::Balanced,
+            )),
+        )
+    } else {
+        hp_wmi::set_fan_mode(conn, mode)
+    }
+}
+
 /// Dispatch and execute a single hardware request against the board profile and WMI driver.
 ///
 /// Authorization is checked first; on failure an `Error` response is returned
@@ -48,7 +69,7 @@ pub fn handle_request(
             Err(e) => HardwareResponse::Error(e.to_string()),
         },
 
-        HardwareRequest::SetFanMode { mode } => match hp_wmi::set_fan_mode(conn, &mode) {
+        HardwareRequest::SetFanMode { mode } => match set_fan_mode_for_board(conn, &mode) {
             Ok(confirmed) => HardwareResponse::FanModeSet(confirmed),
             Err(HardwareControlError::VerificationFailed {
                 target,
@@ -468,19 +489,7 @@ pub fn run_pipe_server_at(
         // to restore and no reason to send a firmware write.
         if conn.is_available() && validation.fan_write_verified {
             tracing::info!("Service shutdown: restoring fan mode to Auto for EC safety");
-            let board_id = conn.board_id().unwrap_or("unknown");
-            let restore_res = if victus_s::requires_thermal_profile_restore(board_id) {
-                hp_wmi::set_fan_mode_with_target(
-                    &conn,
-                    "auto",
-                    Some(victus_s::ProfileRestoreTarget::SafeFallback(
-                        victus_s::ThermalProfile::Balanced,
-                    )),
-                )
-            } else {
-                hp_wmi::set_fan_mode(&conn, "auto")
-            };
-            if let Err(e) = restore_res {
+            if let Err(e) = set_fan_mode_for_board(&conn, "auto") {
                 tracing::warn!(error = %e, "Could not restore fan mode to Auto on shutdown");
             }
         } else {
