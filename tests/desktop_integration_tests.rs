@@ -160,6 +160,17 @@ fn test_tray_dbusmenu_layout_and_events() {
     assert_eq!(layout.0, 0); // Root ID
     assert_eq!(layout.2.len(), 2); // 2 children: Open and Quit
 
+    let properties = menu.get_group_properties(vec![2], vec!["label".into()]);
+    assert_eq!(
+        properties,
+        vec![(
+            2,
+            [("label".to_string(), Value::from("Quit ZenOmen"))].into()
+        )]
+    );
+    assert_eq!(menu.get_layout(2, 0, vec![]).unwrap().1.0, 2);
+    assert!(menu.get_layout(0, 0, vec![]).unwrap().1.2.is_empty());
+
     // Click Open (id 1)
     assert!(
         menu.event(1, "clicked".to_string(), Value::from(0), 0)

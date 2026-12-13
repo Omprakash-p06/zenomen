@@ -104,10 +104,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     let single_instance = ensure_single_instance(action_sender.clone());
     #[cfg(target_os = "linux")]
-    let _session_conn = match single_instance {
+    let (_session_conn, tray_available) = match single_instance {
         SingleInstanceResult::Primary(conn) => {
-            let _ = register_tray(&conn, action_sender.clone());
-            Some(conn)
+            let available = register_tray(&conn, action_sender.clone()).unwrap_or_else(|err| {
+                tracing::warn!(%err, "system tray unavailable");
+                false
+            });
+            (Some(conn), available)
         }
         SingleInstanceResult::AlreadyRunning => {
             // Secondary instance triggered PresentWindow on primary and exits immediately
@@ -115,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         SingleInstanceResult::Disabled(e) => {
             tracing::warn!(error = %e, "running in standalone mode without session D-Bus");
-            None
+            (None, false)
         }
     };
 
@@ -144,6 +147,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+    #[cfg(target_os = "windows")]
+    let tray_available = _tray_handle.is_some();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let tray_available = false;
     drop(action_sender);
 
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting ZenOmen");
@@ -178,7 +185,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     close_to_tray_flag.store(config.general.close_to_tray, Ordering::Relaxed);
     let close_commands = command_sender.clone();
     ui.window().on_close_requested(move || {
-        if close_to_tray_flag.load(Ordering::Relaxed) {
+        if tray_available && close_to_tray_flag.load(Ordering::Relaxed) {
             tracing::info!("window close requested; minimizing to tray");
             let _ = close_commands.try_send(zenomen::core::AppCommand::SetUiVisible(false));
             log_benchmark("tray-minimized");
@@ -336,7 +343,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 5. Run event loop (start minimized or visible)
-    if start_minimized {
+    if start_minimized && tray_available {
         tracing::info!("starting minimized in system tray");
         let _ = command_sender.try_send(zenomen::core::AppCommand::SetUiVisible(false));
         log_benchmark("tray-minimized");
@@ -347,7 +354,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Clean teardown: explicit shutdown signal, then drop senders in dependency order (CR-01)
-    let _ = command_sender.try_send(zenomen::core::AppCommand::Shutdown);
+    if let Err(err) = command_sender.send(zenomen::core::AppCommand::Shutdown) {
+        tracing::debug!(%err, "monitoring worker already stopped");
+    }
     drop(command_sender);
     drop(ui);
     drop(app);
