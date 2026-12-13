@@ -121,7 +121,7 @@ fn test_single_instance_application_service_dispatch() {
 #[cfg(target_os = "linux")]
 fn test_status_notifier_item_properties_and_events() {
     let (action_tx, action_rx) = mpsc::sync_channel(5);
-    let sni = StatusNotifierItem::new(action_tx.clone());
+    let sni = StatusNotifierItem::new(action_tx);
 
     // Properties check
     assert_eq!(sni.category(), "ApplicationStatus");
