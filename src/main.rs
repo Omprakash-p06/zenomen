@@ -176,6 +176,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let restart = {
+        // Resolve before the package manager replaces the running executable.
+        let path = zenomen::update::restart_path();
+        ui.set_can_install_update(zenomen::update::supports_install());
+        let requested = std::rc::Rc::new(std::cell::Cell::new(false));
+        let request = requested.clone();
+        let weak = ui.as_weak();
+        ui.on_restart_after_update(move || {
+            if weak
+                .upgrade()
+                .is_some_and(|window| window.get_update_installed())
+            {
+                request.set(true);
+                if let Err(error) = slint::quit_event_loop() {
+                    tracing::error!(%error, "could not stop ZenOmen for restart");
+                }
+            }
+        });
+        (path, requested)
+    };
+
     let (app, commands) = ZenOmenApp::new(&ui);
     let command_sender = app.command_sender();
     app.install_callbacks();
@@ -370,6 +392,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         drop(_instance_guard);
     }
     let _ = desktop_action_thread.join();
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if restart.1.get()
+        && let Some(path) = restart.0
+    {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new(path);
+        if let Some(appdir) = std::env::var_os("APPDIR") {
+            for key in ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"] {
+                if let Some(value) = std::env::var_os(key) {
+                    let paths =
+                        std::env::split_paths(&value).filter(|path| !path.starts_with(&appdir));
+                    command.env(key, std::env::join_paths(paths)?);
+                }
+            }
+            for key in ["APPDIR", "APPIMAGE", "OWD", "ARGV0"] {
+                command.env_remove(key);
+            }
+        }
+        return Err(command.exec().into());
+    }
 
     tracing::info!("ZenOmen shut down cleanly");
     Ok(())

@@ -1,13 +1,6 @@
 //! GitHub Releases update check.
 //!
-//! The GUI asks GitHub for the latest published release and compares its tag
-//! with the running version. Nothing is downloaded, verified or installed here:
-//! replacing the running binary would need code-signing verification and
-//! platform-specific privileged installers, so the app only reports that a
-//! newer release exists and lets the user open its page.
-//!
-//! The network call is isolated in [`check_latest`]; tag comparison and payload
-//! parsing are pure functions so they are testable without a network.
+//! Release checks and Linux package updates use the official GitHub release.
 
 use std::time::Duration;
 
@@ -48,10 +41,16 @@ pub enum UpdateStatus {
     Unknown,
     /// A check is in flight.
     Checking,
+    Installing,
+    Installed,
+    InstallFailed(String),
     /// The newest release is not newer than the running version.
     UpToDate,
     /// A newer release exists.
-    Available { version: String, url: String },
+    Available {
+        version: String,
+        url: String,
+    },
     /// The check could not complete; the reason is kept for the UI and logs.
     Failed(String),
 }
@@ -61,6 +60,9 @@ impl UpdateStatus {
     pub fn message(&self) -> String {
         match self {
             Self::Unknown => "Not checked yet".to_string(),
+            Self::Installing => "Downloading and installing update…".to_string(),
+            Self::Installed => "Update installed. Restart ZenOmen to finish.".to_string(),
+            Self::InstallFailed(reason) => format!("Update installation failed: {reason}"),
             Self::Checking => "Checking GitHub Releases…".to_string(),
             Self::UpToDate => format!("Up to date (v{})", env!("CARGO_PKG_VERSION")),
             Self::Available { version, .. } => format!("v{version} is available"),
@@ -70,7 +72,7 @@ impl UpdateStatus {
 
     /// `true` only when a newer release was confirmed.
     pub fn is_available(&self) -> bool {
-        matches!(self, Self::Available { .. })
+        matches!(self, Self::Available { .. } | Self::InstallFailed(_))
     }
 }
 
@@ -178,6 +180,12 @@ pub fn check_latest(current: &str) -> Result<UpdateCheck, UpdateError> {
         Ok(UpdateCheck::UpToDate)
     }
 }
+
+#[cfg(all(target_os = "linux", feature = "ui", target_arch = "x86_64"))]
+mod linux;
+
+#[cfg(all(target_os = "linux", feature = "ui", target_arch = "x86_64"))]
+pub use linux::{install_latest, restart_path, supports_install};
 
 #[cfg(test)]
 mod tests {

@@ -15,6 +15,7 @@ Every significant architectural, hardware-safety, IPC security, packaging, or UI
 | [ADR-004](ADR-004-cross-platform-ui.md) | UI Platform Abstraction and Hardware Worker Decoupling | Accepted | 2026-11-07 | Core & UI Architecture |
 | [ADR-005](ADR-005-windows-hardware-interface.md) | Direct HP BIOS Interface via WMI `hpqBIntM` vs Kernel Drivers | Accepted | 2026-11-07 | Windows Hardware Driver |
 | [ADR-006](ADR-006-board-safety-and-release-packaging.md) | Fail-Closed Board Validation & Cross-Platform Release Packaging | Accepted | 2026-12-06 | Hardware Safety & Packaging |
+| [ADR-007](ADR-007-linux-in-app-updates.md) | Linux updates from Settings | Proposed | 2026-12-13 | Release Packaging |
 
 ---
 

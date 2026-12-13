@@ -75,6 +75,8 @@ pub enum AppCommand {
     RefreshTelemetry,
     /// Check GitHub Releases for a newer version (manual or startup check).
     CheckForUpdates,
+    #[cfg(all(target_os = "linux", feature = "ui", target_arch = "x86_64"))]
+    InstallUpdate,
     /// The user changed how many samples the charts keep (MON-11).
     SetHistoryWindow(usize),
     /// Request to change the fan mode ("auto", "max").

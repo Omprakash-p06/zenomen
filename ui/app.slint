@@ -71,6 +71,9 @@ export component AppWindow inherits Window {
     in-out property <string> update-status: "Not checked yet";
     /// True only when GitHub confirmed a newer release.
     in-out property <bool> update-available: false;
+    in-out property <bool> update-busy: false;
+    in-out property <bool> update-installed: false;
+    in-out property <bool> can-install-update: false;
     in-out property <string> theme-name: "Dark";
 
     // ---- Telemetry (already formatted by the core) ------------------------
@@ -175,6 +178,8 @@ export component AppWindow inherits Window {
     callback open-releases-page();
     /// Emitted when user asks to check GitHub Releases for a newer version.
     callback check-for-updates();
+    callback install-update();
+    callback restart-after-update();
 
     // ---- Diagnostics table ------------------------------------------------
     private property <[string]> capability-names: [
@@ -417,6 +422,9 @@ export component AppWindow inherits Window {
                                 provider-mode: root.provider-mode;
                                 update-status: root.update-status;
                                 update-available: root.update-available;
+                                update-busy: root.update-busy;
+                                update-installed: root.update-installed;
+                                can-install-update: root.can-install-update;
                                 theme-name: root.theme-name;
                                 history-window: root.history-window;
                                 polling-interval-ms: root.polling-interval-ms;
@@ -447,6 +455,8 @@ export component AppWindow inherits Window {
                                 open-releases-page => {
                                     root.open-releases-page();
                                 }
+                                install-update => { root.install-update(); }
+                                restart-after-update => { root.restart-after-update(); }
                                 check-for-updates => {
                                     root.check-for-updates();
                                 }

@@ -354,10 +354,32 @@ pub fn spawn_monitoring_worker(
                                     });
                                 if let Err(e) = spawned {
                                     fail_flag.store(false, Ordering::SeqCst);
-                                    tracing::warn!(
-                                        error = %e,
-                                        "could not spawn the update-check thread"
-                                    );
+                                    emit_event(&event_sender, AppEvent::UpdateStatusChanged(
+                                        crate::update::UpdateStatus::Failed(e.to_string()),
+                                    ));
+                                }
+                            }
+                        }
+                        #[cfg(all(target_os = "linux", feature = "ui", target_arch = "x86_64"))]
+                        AppCommand::InstallUpdate => {
+                            use crate::update::UpdateStatus;
+                            if !update_check_in_flight.swap(true, Ordering::SeqCst) {
+                                emit_event(&event_sender, AppEvent::UpdateStatusChanged(UpdateStatus::Installing));
+                                let tx = event_sender.clone();
+                                let busy = Arc::clone(&update_check_in_flight);
+                                if let Err(error) = thread::Builder::new()
+                                    .name("zenomen-install-update".into())
+                                    .spawn(move || {
+                                        let status = match crate::update::install_latest() {
+                                            Ok(()) => UpdateStatus::Installed,
+                                            Err(error) => UpdateStatus::InstallFailed(error),
+                                        };
+                                        busy.store(false, Ordering::SeqCst);
+                                        emit_event(&tx, AppEvent::UpdateStatusChanged(status));
+                                    })
+                                {
+                                    update_check_in_flight.store(false, Ordering::SeqCst);
+                                    emit_event(&event_sender, AppEvent::UpdateStatusChanged(UpdateStatus::InstallFailed(error.to_string())));
                                 }
                             }
                         }
