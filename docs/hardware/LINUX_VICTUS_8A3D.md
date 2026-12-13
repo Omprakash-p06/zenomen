@@ -47,6 +47,7 @@ Inspecting `/lib/modules/7.0.0-44-generic/kernel/drivers/platform/x86/hp/hp-wmi.
    - **`pwm1` is not exposed** on `7.0.0-44-generic`: userspace cannot write raw PWM duty levels (`pwm1_enable = 1` curves are unavailable).
    - `/sys/devices/platform/hp-wmi/platform-profile/platform-profile-0/` (mirrored at `/sys/firmware/acpi/platform_profile`) exposes four choices: `cool`, `quiet`, `balanced`, `performance`.
    - Switching `pwm1_enable` from `0` (Max Fan) back to `2` (Auto) triggers the EC curve-stall behavior documented in [`AUTO_FAN_VALIDATION.md`](AUTO_FAN_VALIDATION.md) §4.4, so `zenomen-hw` refuses that transition on `8A3D`.
+   - **Windows vs. Linux `Auto` Restoration Boundary:** On Windows, `zenomen-hw` communicates directly with HP WMI (`hpqBIntM`) and restores automatic cooling (`2400–2700 RPM` verified on `8A3D / F.22`) via the 3-step sequence `0x27=0 -> 0x10=120 -> 0x1A [0xFF, profile]` (using `SafeFallback(Balanced)` for standalone **Cooling -> Auto**), never sending `0x2E {0,0}`. Linux userspace only has `pwm1_enable` sysfs access, and unpatched `hp-wmi` kernels send `0x2E {0,0}` on `pwm1_enable=2`, latching the EC at `0 RPM` until reboot; fixing this on Linux requires an upstream/patched `hp-wmi` kernel driver that performs the `0x27=0 -> 0x10 -> 0x1A` sequence in-kernel.
 
 4. **Internal Display & Backlight:**
    - In this muxless hybrid layout, the eDP panel (`card1-eDP-1`) and backlight (`amdgpu_bl1`) are driven by the AMD `amdgpu` iGPU rather than the NVIDIA dGPU.

@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-13
+
 ### Added
 - Canonical repository agent and contributor governance files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTRIBUTING.md`.
 - Global Pull Request rules in `.github/PULL_REQUEST_TEMPLATE.md` enforcing `CHANGELOG.md` updates before merge, `.planning/` exclusion, disk-space checks (`df -h`), and test verification.
@@ -26,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Release publishing is now idempotent: [`.github/workflows/release.yml`](.github/workflows/release.yml) generates the notes once into `release-notes.md` and publishes that `body_path`, instead of `generate_release_notes` appending a duplicate "What's Changed" block on every re-run.
 
 ### Fixed
-- Standalone `SetFanMode("auto")` requests on HP Victus `8A3D` in [`src/service/windows/server.rs`](src/service/windows/server.rs) now use the validated `SafeFallback(Balanced)` EC thermal-profile restoration sequence (`0x27=0` -> `0x10=120` -> `0x1A [0xFF, 0x00]`) instead of refusing standalone **Auto** in the Cooling tab.
+- Standalone `SetFanMode("auto")` requests on HP Victus `8A3D` in [`src/service/windows/server.rs`](src/service/windows/server.rs) now use the validated `SafeFallback(Balanced)` EC thermal-profile restoration sequence (`0x27=0` -> `0x10=120` -> `0x1A [0xFF, 0x00]`) instead of refusing standalone **Auto** in the Cooling tab, and [`docs/hardware/LINUX_VICTUS_8A3D.md`](docs/hardware/LINUX_VICTUS_8A3D.md) documents the Windows vs. Linux `Auto` restoration boundary.
 - Windows overlapped named-pipe reads in [`src/service/windows/server.rs`](src/service/windows/server.rs) (`read_overlapped_chunk`) now call `GetOverlappedResult` when `ReadFile` returns `ERROR_MORE_DATA`, retrieving the actual transferred byte count instead of leaving `bytes_read` at `0` and disconnecting the client (`os error 233`).
 - Windows GUI (`zenomen.exe`) now uses `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]` in [`src/main.rs`](src/main.rs) so launching ZenOmen from Start Menu, Desktop, or the installer no longer spawns a background terminal window.
 - Windows "Enable Service" UAC elevation in [`src/desktop/system_integration.rs`](src/desktop/system_integration.rs) now invokes `ShellExecuteExW` (`runas`, `SW_HIDE`) directly on `zenomen.exe --install-service` rather than spawning visible PowerShell and `net.exe` console windows.
