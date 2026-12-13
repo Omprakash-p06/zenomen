@@ -1,8 +1,8 @@
 --- a/hp-wmi.c
 +++ b/hp-wmi.c
 @@ -41,0 +42 @@
-+MODULE_VERSION("zenomen-8a3d-auto-v1");
-@@ -804,0 +806,76 @@
++MODULE_VERSION("zenomen-8a3d-auto-v2");
+@@ -804,0 +806,72 @@
 +/*
 + * 8A3D/F.22 must not enter the generic Victus S fan-level reset path.
 + * Keep its existing tachometer and platform profile routing.
@@ -45,12 +45,11 @@
 +	if (ret < 0)
 +		goto fallback_max;
 +
-+	ret = hp_wmi_get_fan_count_userdefine_trigger();
-+	if (ret != 2) {
-+		ret = ret < 0 ? ret : -EIO;
-+		goto fallback_max;
-+	}
-+
++	/*
++	 * Do NOT call 0x10 (hp_wmi_get_fan_count_userdefine_trigger): 8A3D/F.22
++	 * DSDT GM10 sets EC0.OMCC = 1, latching user-defined mode (0 RPM when
++	 * SRP1/SRP2 = 0) until the 120-second EC timeout expires.
++	 */
 +	ret = omen_thermal_profile_set(profile);
 +	if (ret < 0)
 +		goto fallback_max;

@@ -10,11 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- Linux Settings can download and verify an official x86-64 update, install it through PackageKit or replace a writable AppImage, and restart ZenOmen when the installation succeeds.
+- Experimental Linux DKMS trials (`v1` and `v2`, omitting `0x10` / `EC0.OMCC = 1`) on HP Victus 8A3D/F.22: both fans still remained at `0 RPM` under load (`67.4 °C` / `72.5 °C`), so ZenOmen keeps the Auto-write guard active on unpatched stock kernels.
+
+### Fixed
+- Linux tray hosts can look up the `Open` and `Quit` DBusMenu items and dispatch `Quit`; when no tray host is available, closing the window exits cleanly.
+
 ## [1.0.3] - 2026-12-13
 
 ### Added
-- Record an experimental Linux DKMS trial on HP Victus 8A3D/F.22. Both fans stayed at 0 RPM under load after the driver reported Auto, so ZenOmen keeps the Auto-write guard in place.
-- Linux Settings can download and verify an official x86-64 update, install it through PackageKit or replace a writable AppImage, and restart ZenOmen when the installation succeeds.
 - Canonical repository agent and contributor governance files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTRIBUTING.md`.
 - Global Pull Request rules in `.github/PULL_REQUEST_TEMPLATE.md` enforcing `CHANGELOG.md` updates before merge, `.planning/` exclusion, disk-space checks (`df -h`), and test verification.
 - Architecture Decision Records index and template in [`docs/decisions/README.md`](docs/decisions/README.md) plus [`ADR-006`](docs/decisions/ADR-006-board-safety-and-release-packaging.md).
