@@ -15,7 +15,8 @@ use crate::service::types::{FanMode, HardwareControlError, PowerProfileStatus, P
 /// action recovered it — re-applying the active ACPI thermal profile, sweeping
 /// `cool`/`quiet`/`balanced`/`performance`, retrying `max -> auto`, and
 /// reloading `hp_wmi` all left the fans stopped. Only `pwm1_enable=0` (Max Fan)
-/// spins them again, and only a reboot restores automatic control.
+/// spins them again. Reboot is the documented recovery. One later field
+/// observation suggests that suspend/resume may also help.
 ///
 /// Linux userspace cannot send WMI opcodes, so the validated Windows restore
 /// (`0x27=0 -> 0x10=120 -> 0x1A`) is unreachable here. Writing the auto mode
@@ -270,7 +271,8 @@ impl HardwareBackend {
             if target_mode == FanMode::Auto && self.auto_curve_stalled() {
                 return Err(HardwareControlError::AutoRestoreUnavailable(
                     "automatic fan control is selected but the EC curve is off \
-                     while the CPU is hot. Reboot to restore it"
+                     while the CPU is hot. Use Max Fan to restore airflow, then reboot \
+                     to restore automatic control"
                         .to_string(),
                 ));
             }
@@ -285,8 +287,9 @@ impl HardwareBackend {
             tracing::warn!("refusing pwm1_enable=2: it latches this board's EC fan curve off");
             return Err(HardwareControlError::AutoRestoreUnavailable(
                 "this board's EC stays off after the kernel writes the automatic \
-                 fan mode, and nothing in userspace restarts it. Cooling stays at \
-                 maximum; reboot to return to automatic fan control"
+                 fan mode. The current fan setting is preserved. Reboot to restore \
+                 automatic fan control. Sleep and resume helped once on this board \
+                 but has not been verified as a reliable recovery"
                     .to_string(),
             ));
         }

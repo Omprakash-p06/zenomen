@@ -47,7 +47,7 @@ Inspecting `/lib/modules/7.0.0-44-generic/kernel/drivers/platform/x86/hp/hp-wmi.
    - **`pwm1` is not exposed** on `7.0.0-44-generic`: userspace cannot write raw PWM duty levels (`pwm1_enable = 1` curves are unavailable).
    - `/sys/devices/platform/hp-wmi/platform-profile/platform-profile-0/` (mirrored at `/sys/firmware/acpi/platform_profile`) exposes four choices: `cool`, `quiet`, `balanced`, `performance`.
    - Switching `pwm1_enable` from `0` (Max Fan) back to `2` (Auto) triggers the EC curve-stall behavior documented in [`AUTO_FAN_VALIDATION.md`](AUTO_FAN_VALIDATION.md) §4.4, so `zenomen-hw` refuses that transition on `8A3D`.
-   - **Windows vs. Linux `Auto` Restoration Boundary:** On Windows, `zenomen-hw` communicates directly with HP WMI (`hpqBIntM`) and restores automatic cooling (`2400–2700 RPM` verified on `8A3D / F.22`) via the 3-step sequence `0x27=0 -> 0x10=120 -> 0x1A [0xFF, profile]` (using `SafeFallback(Balanced)` for standalone **Cooling -> Auto**), never sending `0x2E {0,0}`. Linux userspace only has `pwm1_enable` sysfs access, and unpatched `hp-wmi` kernels send `0x2E {0,0}` on `pwm1_enable=2`, latching the EC at `0 RPM` until reboot; fixing this on Linux requires an upstream/patched `hp-wmi` kernel driver that performs the `0x27=0 -> 0x10 -> 0x1A` sequence in-kernel.
+   - **Windows vs. Linux Auto restoration:** Windows uses the board's validated three-step firmware sequence. On the tested Linux kernel the generic path clears Max and the curve stalls. A newer kernel that maps the board to Victus S takes a different path and sends `0x2E {0,0}`, which is unsafe on this BIOS. The presence of the upstream board mapping alone does not establish a safe Linux restore.
 
 4. **Internal Display & Backlight:**
    - In this muxless hybrid layout, the eDP panel (`card1-eDP-1`) and backlight (`amdgpu_bl1`) are driven by the AMD `amdgpu` iGPU rather than the NVIDIA dGPU.
@@ -88,3 +88,12 @@ The discrete `NVIDIA GeForce RTX 3050 Mobile` (`0000:01:00.0`) runs in an `on-de
 - `/sys/power/mem_sleep` reports `[s2idle]` only (`/sys/power/state`: `freeze mem`); ACPI S3 `deep` sleep is absent from firmware.
 - `nvidia-suspend` and `nvidia-resume` systemd units are `enabled`, while NVIDIA `S0ix Power Management` is `Disabled`.
 - Lid-close sleep/wake cycles execute `s2idle` (`S0ix`) transitions, which in user observations coincided with EC Auto fan restoration without a reboot (see [`AUTO_FAN_VALIDATION.md`](AUTO_FAN_VALIDATION.md) §4.4 for current evidence status and limitations).
+
+
+## 7. Validate a Linux Auto recovery
+
+Begin with a cool machine in verified Max mode. Record the boot ID, kernel and BIOS, fan mode, both tachometers, and CPU/GPU temperatures. Suspend and wake the system through the desktop, then repeat those observations without writing Auto. The boot ID must match, and the journal should show suspend entry and exit. A candidate recovery must change the mode to Auto, allow the fans to settle, and show sustained temperature-dependent RPM response under monitored demand. Around 2,700–3,200 RPM is a useful observed range at moderate demand, not a target: the firmware curve decides the speeds, and cool idle may legitimately read zero.
+
+Repeat from Max before treating sleep as reliable. If the mode remains Max, the experiment leaves the system in its known cooling state. If Auto reads back but both fans stop as temperatures climb, stop the workload and restore Max. Do not induce the known stall with a direct Auto write to run this test.
+
+A permanent driver fix should select a separately validated board and BIOS path, preserve the active thermal policy where it can be established, and verify both successful mode changes and physical fan response. The Windows sequence is a candidate for a Linux driver test, not an approved substitute for the running driver's sysfs behavior.
