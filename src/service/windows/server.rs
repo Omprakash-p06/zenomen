@@ -226,7 +226,30 @@ pub fn run_pipe_server_with_ready(
 ) -> Result<(), HardwareControlError> {
     #[cfg(windows)]
     {
-        use crate::service::windows::pipe::{PIPE_BUFFER_SIZE, create_server_pipe};
+        run_pipe_server_at(
+            crate::service::windows::pipe::PIPE_NAME,
+            stop_signal,
+            on_ready,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (stop_signal, on_ready);
+        Err(HardwareControlError::InterfaceMissing(
+            "Windows named pipe server is only supported on Windows".to_string(),
+        ))
+    }
+}
+
+/// Run the named pipe hardware server loop at an explicit pipe path.
+pub fn run_pipe_server_at(
+    pipe_name: &str,
+    stop_signal: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_ready: Option<&dyn Fn()>,
+) -> Result<(), HardwareControlError> {
+    #[cfg(windows)]
+    {
+        use crate::service::windows::pipe::{PIPE_BUFFER_SIZE, create_server_pipe_named};
         use crate::service::windows::protocol::{MAX_PAYLOAD_SIZE, decode_frame, encode_frame};
         use crate::service::windows::security::verify_client_session;
         use std::sync::atomic::Ordering;
@@ -301,7 +324,7 @@ pub fn run_pipe_server_with_ready(
             }
         };
 
-        let pipe = HandleGuard(create_server_pipe(true)? as HANDLE);
+        let pipe = HandleGuard(create_server_pipe_named(pipe_name, true)? as HANDLE);
         // SAFETY: Null attributes and null name create a local unnamed manual-reset Win32 event.
         let io_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if io_event.is_null() {
@@ -342,15 +365,18 @@ pub fn run_pipe_server_with_ready(
 
             // Read 4-byte length prefix with 2000ms bounded I/O.
             let mut len_buf = [0u8; 4];
-            // SAFETY: `pipe.0`, `io_event.0`, and mutable slice `len_buf` are valid for the call.
-            let header_res =
-                unsafe { read_overlapped_chunk(pipe.0, io_event.0, &mut len_buf, 2000) };
+            let header_res = {
+                // SAFETY: `pipe.0`, `io_event.0`, and mutable slice `len_buf` are valid for the call.
+                unsafe { read_overlapped_chunk(pipe.0, io_event.0, &mut len_buf, 2000) }
+            };
             let Ok((bytes_read, _more)) = header_res else {
+                tracing::warn!("Failed to read 4-byte frame header on named pipe");
                 // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
             };
             if bytes_read != 4 {
+                tracing::warn!(bytes_read, "Incomplete frame header on named pipe");
                 // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
@@ -470,7 +496,7 @@ pub fn run_pipe_server_with_ready(
     }
     #[cfg(not(windows))]
     {
-        let _ = (stop_signal, on_ready);
+        let _ = (pipe_name, stop_signal, on_ready);
         Err(HardwareControlError::InterfaceMissing(
             "Windows named pipe server is only supported on Windows".to_string(),
         ))
@@ -574,7 +600,14 @@ unsafe fn read_overlapped_chunk(
 
         let err = GetLastError();
         if err == ERROR_MORE_DATA {
-            return Ok((bytes_read as usize, true));
+            // For overlapped handles, `ReadFile` returning FALSE leaves `lpNumberOfBytesRead`
+            // undefined; `GetOverlappedResult` retrieves the actual transferred byte count.
+            if GetOverlappedResult(pipe, &ov, &mut bytes_read, 1) != 0
+                || GetLastError() == ERROR_MORE_DATA
+            {
+                return Ok((bytes_read as usize, true));
+            }
+            return Err(());
         }
         if err != ERROR_IO_PENDING {
             return Err(());

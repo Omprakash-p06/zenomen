@@ -3318,3 +3318,57 @@ fn test_resolve_service_exe_path_and_quoting() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_overlapped_named_pipe_roundtrip_and_prompt_shutdown() {
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+    use std::time::{Duration, Instant};
+    use zenomen::service::windows::client::WindowsServiceClient;
+    use zenomen::service::windows::server::run_pipe_server_at;
+
+    let pipe_name = format!(r"\\.\pipe\ZenOmen.Test.{}", std::process::id());
+    let stop_signal = Arc::new(AtomicBool::new(false));
+    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+
+    let srv_pipe = pipe_name.clone();
+    let srv_stop = Arc::clone(&stop_signal);
+    let server_handle = std::thread::spawn(move || {
+        let on_ready = || {
+            let _ = ready_tx.send(());
+        };
+        run_pipe_server_at(&srv_pipe, srv_stop, Some(&on_ready))
+    });
+
+    ready_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("overlapped test pipe server must become ready");
+
+    let client = WindowsServiceClient::new();
+    let resp1 = client
+        .send_request_to(&pipe_name, HardwareRequest::GetPowerProfiles)
+        .expect("first overlapped named-pipe roundtrip must succeed");
+    assert!(
+        matches!(resp1, HardwareResponse::PowerProfiles(_)),
+        "expected PowerProfiles response, got {resp1:?}"
+    );
+
+    let resp2 = client
+        .send_request_to(&pipe_name, HardwareRequest::GetServiceMemory)
+        .expect("second sequential named-pipe roundtrip must succeed");
+    assert!(
+        matches!(resp2, HardwareResponse::ServiceMemory(ref info) if info.available),
+        "expected available ServiceMemory response, got {resp2:?}"
+    );
+
+    let stop_started = Instant::now();
+    stop_signal.store(true, std::sync::atomic::Ordering::SeqCst);
+    let server_res = server_handle.join().expect("server thread must not panic");
+    assert!(
+        server_res.is_ok(),
+        "server must exit cleanly: {server_res:?}"
+    );
+    assert!(
+        stop_started.elapsed() < Duration::from_secs(2),
+        "overlapped ConnectNamedPipe must unblock promptly on stop_signal"
+    );
+}

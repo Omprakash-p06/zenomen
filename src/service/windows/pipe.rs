@@ -14,7 +14,15 @@ pub const PIPE_TIMEOUT_MS: u32 = 30000;
 
 /// Create an instance of the server named pipe with security attributes.
 pub fn create_server_pipe(
-    _first_instance: bool,
+    first_instance: bool,
+) -> Result<*mut std::ffi::c_void, HardwareControlError> {
+    create_server_pipe_named(PIPE_NAME, first_instance)
+}
+
+/// Create an instance of a named pipe server at an explicit pipe path.
+pub fn create_server_pipe_named(
+    pipe_name: &str,
+    first_instance: bool,
 ) -> Result<*mut std::ffi::c_void, HardwareControlError> {
     #[cfg(windows)]
     {
@@ -27,8 +35,7 @@ pub fn create_server_pipe(
             CreateNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_TYPE_MESSAGE, PIPE_WAIT,
         };
 
-        // Wide string for PIPE_NAME
-        let pipe_name_wide: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+        let pipe_name_wide: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
 
         let sd = crate::service::windows::security::create_pipe_security_descriptor();
         // SAFETY: `SECURITY_ATTRIBUTES` is a plain C struct with no non-zero invariants.
@@ -43,7 +50,7 @@ pub fn create_server_pipe(
         };
 
         let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
-        if _first_instance {
+        if first_instance {
             open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
         }
 
@@ -70,7 +77,7 @@ pub fn create_server_pipe(
 
         if handle == INVALID_HANDLE_VALUE {
             return Err(HardwareControlError::IoError(format!(
-                "Failed to create named pipe {PIPE_NAME}"
+                "Failed to create named pipe {pipe_name}"
             )));
         }
 
@@ -78,6 +85,7 @@ pub fn create_server_pipe(
     }
     #[cfg(not(windows))]
     {
+        let _ = (pipe_name, first_instance);
         Err(HardwareControlError::InterfaceMissing(
             "Named pipes are only available on Windows".to_string(),
         ))
