@@ -4,6 +4,12 @@ This patch targets the Ubuntu `linux-hwe-7.0` source package
 `7.0.0-44.44~24.04.1` and kernel `7.0.0-44-generic`. The driver changes
 the restore path only on board `8A3D` with BIOS `F.22`.
 
+**Failed hardware trial (2026-12-13).** The signed module loaded and
+firmware reported Auto, but both tachometers remained at 0 RPM after
+coast-down, including at 67.4 °C under bounded CPU load. The test returned
+the laptop to Max and both tachometers recovered. The daemon recognizes
+this build for error reporting only. Do not use it as an Auto fix.
+
 Apply Ubuntu's source-package changes to the original driver first. The
 SHA-256 of the resulting `drivers/platform/x86/hp/hp-wmi.c` must be
 `c6a11dd65dc72d5302028da92b55ce7e4e049febd088230bf2dbac8c3951fef6`.

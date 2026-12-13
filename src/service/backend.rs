@@ -20,7 +20,7 @@ use crate::service::types::{FanMode, HardwareControlError, PowerProfileStatus, P
 ///
 /// Stock Linux drivers cannot perform the board-specific restore.
 const EC_AUTO_LATCH_BOARDS: &[&str] = &["8A3D"];
-const VICTUS_AUTO_RESTORE_DRIVER: &str = "zenomen-8a3d-auto-v1";
+const VICTUS_AUTO_EXPERIMENT_DRIVER: &str = "zenomen-8a3d-auto-v1";
 
 /// CPU package temperature at or above which stopped fans mean a latched curve
 /// rather than idle parking.
@@ -216,14 +216,14 @@ impl HardwareBackend {
             .is_some_and(|board| EC_AUTO_LATCH_BOARDS.contains(&board.as_str()))
     }
 
-    /// Require the exact running driver and validated BIOS. Generic PWM files
-    /// are exposed by other driver versions and say nothing about Auto restore.
-    fn supports_victus_auto_restore(&self, fan_control: &Path) -> bool {
+    /// Identify the driver from the failed live trial for recovery guidance.
+    /// This marker does not establish that automatic cooling works.
+    fn has_victus_auto_experiment(&self, fan_control: &Path) -> bool {
         fan_control.starts_with(self.resolve_path("sys/devices/platform/hp-wmi/hwmon"))
             && fs::read_to_string(self.resolve_path("sys/class/dmi/id/bios_version"))
                 .is_ok_and(|bios| bios.trim() == "F.22")
             && fs::read_to_string(self.resolve_path("sys/module/hp_wmi/version"))
-                .is_ok_and(|version| version.trim() == VICTUS_AUTO_RESTORE_DRIVER)
+                .is_ok_and(|version| version.trim() == VICTUS_AUTO_EXPERIMENT_DRIVER)
     }
 
     /// `true` when a tachometer interface exists and every fan reports 0 RPM.
@@ -290,9 +290,16 @@ impl HardwareBackend {
         // write reads back as auto while the fans stay stopped at every
         // temperature, so it would trade working Max Fan cooling for silent
         // 0 RPM until the next reboot.
-        let guarded_restore = target_mode == FanMode::Auto && self.ec_auto_write_latches();
-        if guarded_restore && !self.supports_victus_auto_restore(&path) {
+        if target_mode == FanMode::Auto && self.ec_auto_write_latches() {
             tracing::warn!("refusing pwm1_enable=2: it latches this board's EC fan curve off");
+            if self.has_victus_auto_experiment(&path) {
+                return Err(HardwareControlError::AutoRestoreUnavailable(
+                    "the experimental Linux driver reported Auto in hardware testing, but \
+                     neither fan restarted under thermal load. Cooling stays at the current \
+                     setting. Reboot to restore automatic fan control"
+                        .to_string(),
+                ));
+            }
             return Err(HardwareControlError::AutoRestoreUnavailable(
                 "this board's EC stays off after the kernel writes the automatic \
                  fan mode. The current fan setting is preserved. Reboot to restore \
@@ -302,10 +309,7 @@ impl HardwareBackend {
             ));
         }
 
-        // The experimental driver performs its own rollback after a failed
-        // restore. Do not immediately rerun a firmware transition on mismatch.
-        let attempts = if guarded_restore { 1 } else { 3 };
-        write_and_verify(&path, sysfs_val, attempts, Duration::from_millis(50))?;
+        write_and_verify(&path, sysfs_val, 3, Duration::from_millis(50))?;
 
         // Re-read confirmed mode
         let confirmed = self.get_fan_mode()?;

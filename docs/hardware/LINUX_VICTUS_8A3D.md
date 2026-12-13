@@ -97,3 +97,14 @@ Begin with a cool machine in verified Max mode. Record the boot ID, kernel and B
 Repeat from Max before treating sleep as reliable. If the mode remains Max, the experiment leaves the system in its known cooling state. If Auto reads back but both fans stop as temperatures climb, stop the workload and restore Max. Do not induce the known stall with a direct Auto write to run this test.
 
 A permanent driver fix should select a separately validated board and BIOS path, preserve the active thermal policy where it can be established, and verify both successful mode changes and physical fan response. The Windows sequence is a candidate for a Linux driver test, not an approved substitute for the running driver's sysfs behavior.
+
+
+### December 13 signed DKMS test
+
+The signed driver `zenomen-8a3d-auto-v1` loaded through DKMS on
+`7.0.0-44-generic` with Secure Boot enabled. The driver returned Auto
+after the restore write. Both fans then stopped after coast-down and
+stayed at 0 RPM through a bounded CPU ramp reaching 67.4 °C. The test
+stopped the workload and selected Max. Both tachometers recovered. This
+build did not validate Linux Auto restoration and cannot unlock the
+daemon's guard.

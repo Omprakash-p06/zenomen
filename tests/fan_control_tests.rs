@@ -122,7 +122,7 @@ fn test_client_handles_offline_daemon_gracefully() {
 }
 
 #[test]
-fn test_victus_auto_restore_requires_matching_loaded_driver_and_bios() {
+fn test_unverified_victus_driver_never_unlocks_auto() {
     use std::{fs, path::PathBuf};
     use zenomen::service::{
         HardwareBackend,
@@ -162,16 +162,14 @@ fn test_victus_auto_restore_requires_matching_loaded_driver_and_bios() {
         if let Some(marker) = marker {
             fs::write(driver.join("version"), marker).unwrap();
         }
-        let result = backend.set_fan_mode("auto");
+        let error = backend.set_fan_mode("auto").unwrap_err();
+        assert!(matches!(
+            error,
+            HardwareControlError::AutoRestoreUnavailable(_)
+        ));
         if firmware == "F.22" && marker == Some("zenomen-8a3d-auto-v1") {
-            assert_eq!(result.unwrap(), "auto");
-            assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Auto);
-        } else {
-            assert!(matches!(
-                result,
-                Err(HardwareControlError::AutoRestoreUnavailable(_))
-            ));
-            assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Max);
+            assert!(error.to_string().contains("neither fan restarted"));
         }
+        assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Max);
     }
 }
