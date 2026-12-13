@@ -17,6 +17,8 @@ A primary design requirement of ZenOmen is **hardware honesty**:
 3. Understand upstream Linux kernel driver mechanisms (`hp-wmi`) versus ZenOmen's userland Windows ACPI/WMI implementation.
 4. Enforce fail-closed safety invariants on unvalidated hardware.
 
+For the full Linux subsystem profile of this device (`hp-wmi` module tables on kernel `7.0.0-44-generic`, `hp_bioscfg`, NVIDIA RTD3, and `s2idle`), see [`LINUX_VICTUS_8A3D.md`](LINUX_VICTUS_8A3D.md).
+
 ---
 
 ## 2. Motherboard Capability Registry (8A3D / F.22)
@@ -122,7 +124,9 @@ Step 2: Report a latched curve honestly
 
 Cooling stays on the last working setting (Max Fan) rather than being traded for silent 0 RPM. This is limited to board `8A3D`; unlisted boards keep plain `pwm1_enable` semantics, and an unreadable DMI tree fails open to the same behaviour. The real fix belongs in the kernel driver: `8A3D` needs correct Victus S fan and thermal-profile tables so that `pwm1_enable=2` sends the validated restore sequence.
 
-**Observed 2026-12-07** (`Victus 15-fb0xxx`, `8A3D`, BIOS `F.22`, Ubuntu kernel `7.0.0-44` — the generic row above): a direct max → auto transition is a one-way trip. `pwm1_enable` reads back as 2 within 5 ms, the tachometers fall to 0 RPM within ~6 s, and they stay there under load — 76 °C, 85 °C, 89 °C and 92 °C all read 0 RPM. No userspace action recovered the curve: re-applying the active ACPI thermal profile, writing `0 -> 2`, `1 -> 2`, `max -> profile -> auto`, sweeping `cool`/`quiet`/`balanced`/`performance`, and reloading `hp_wmi` (including a write after reload) all left the fans stopped. Only `pwm1_enable=0` (Max Fan) spins them again; only a reboot restores automatic control.
+**Observed 2026-12-07** (`Victus 15-fb0xxx`, `8A3D`, BIOS `F.22`, Ubuntu kernel `7.0.0-44` — the generic row above): after a direct max → auto transition, `pwm1_enable` reads back as 2 within 5 ms, the tachometers fall to 0 RPM within ~6 s, and they stay there under load — 76 °C, 85 °C, 89 °C and 92 °C all read 0 RPM. Re-applying the active ACPI thermal profile, writing `0 -> 2`, `1 -> 2`, `max -> profile -> auto`, sweeping `cool`/`quiet`/`balanced`/`performance`, and reloading `hp_wmi` (including a write after reload) all left the fans stopped. `pwm1_enable=0` (Max Fan) spun them again, and reboot restored automatic control.
+
+**Later observation, 2026-12-09:** the user reported that lid sleep and resume restored Auto without a reboot. The same boot was still running, the journal showed `s2idle` suspend/resume cycles, and after resume Auto read 2 with both fans spinning (2708 and 2390 RPM). The fan mode immediately before sleep and a controlled thermal-response test were not recorded. Suspend/resume is therefore a promising recovery candidate, but its mechanism and repeatability are unverified; it does not justify removing the Auto-write guard. The earlier claim that only reboot restores Auto was too strong.
 
 The earlier **2026-12-06** run that reported "fans kept spinning" was measuring the coast-down: its auto phase sampled for 8 s, shorter than the ~6 s the fans take to stop, and applied no thermal load, so spinning fans still coasting down from Max Fan were misread as a resumed curve. With the fans already at 0 and real CPU load, the stall reproduces every time.
 
@@ -179,6 +183,6 @@ For each test run, log the following telemetry stream at 1-second intervals:
 1. **Passive zero-RPM at idle is normal and desirable** on 8A3D/F.22. Do not treat 0 RPM at <40°C as a bug.
 2. **Never claim unverified thresholds** in documentation or UI.
 3. **Preserve the validated 8A3D restoration sequence** in the Windows service backend.
-4. **On Linux**, userspace cannot send WMI opcodes, and a kernel that maps the board to Victus S issues `0x2E {0,0}` itself on a `pwm1_enable=2` write. The service therefore avoids redundant `pwm1_enable` writes, re-applies the active ACPI thermal profile (the reachable equivalent of `0x1A`) after an auto restore on `8A3D`, and rejects a restore whose tachometers stay at 0 RPM above 50 °C. See §4.4.
+4. **On Linux**, the service refuses transitions to Auto on `8A3D` and leaves an already-active Auto mode untouched. If Auto is already selected and all readable tachometers report 0 RPM at a CPU temperature of at least 70 °C, it reports a suspected stalled curve. This check occurs on an Auto request; it is not a background safety monitor. A kernel mapping the board to Victus S issues `0x2E {0,0}` on an Auto write. See §4.4 for the tested kernel, limitations, and recovery.
 5. **Fail closed on unknown hardware.** If a motherboard ID does not match the validated registry, do not issue write commands.
 6. **Do not claim success from a mode byte.** `pwm1_enable` answering `2` says what was requested, not what the EC is doing; cooling health is only proven by tachometer data (and, for a restored curve, by that data under thermal demand).

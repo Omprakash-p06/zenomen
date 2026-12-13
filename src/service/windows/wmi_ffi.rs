@@ -3,7 +3,13 @@
 //! Windows-only. All types conform strictly to Microsoft's `WbemCli.h` specifications.
 
 #![cfg(windows)]
-#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals, unused)]
+#![allow(
+    non_snake_case,
+    non_camel_case_types,
+    non_upper_case_globals,
+    dead_code,
+    reason = "Win32 COM WbemCli.h FFI definitions and vtable slot signatures follow Microsoft headers"
+)]
 
 use std::ffi::c_void;
 use std::ptr::null_mut;

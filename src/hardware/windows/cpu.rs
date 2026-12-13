@@ -84,6 +84,7 @@ pub fn query_system_times() -> Option<WindowsCpuTimes> {
         dwHighDateTime: 0,
     };
 
+    // SAFETY: All three `FILETIME` structs are stack-allocated, aligned, and valid out-pointers.
     let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
     if ok == 0 {
         return None;
@@ -121,8 +122,10 @@ pub fn read_cpu_utilization(sampler: &mut WindowsCpuSampler) -> Option<f32> {
 pub fn read_cpu_frequency() -> Option<f32> {
     #[cfg(windows)]
     {
-        // Try CallNtPowerInformation with ProcessorInformation (11)
+        use windows_sys::Win32::System::Power::{CallNtPowerInformation, ProcessorInformation};
+
         #[repr(C)]
+        #[derive(Default)]
         struct ProcessorPowerInformation {
             number: u32,
             max_mhz: u32,
@@ -132,40 +135,21 @@ pub fn read_cpu_frequency() -> Option<f32> {
             current_idle_state: u32,
         }
 
-        type CallNtPowerInformationFn = unsafe extern "system" fn(
-            information_level: u32,
-            input_buffer: *const std::ffi::c_void,
-            input_buffer_length: u32,
-            output_buffer: *mut std::ffi::c_void,
-            output_buffer_length: u32,
-        ) -> i32;
-
-        unsafe {
-            use windows_sys::Win32::Foundation::FreeLibrary;
-            use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
-            let module = LoadLibraryA(c"powrprof.dll".as_ptr() as *const u8);
-            if module.is_null() {
-                return None;
-            }
-
-            let mut mhz = None;
-            let func = GetProcAddress(module, c"CallNtPowerInformation".as_ptr() as *const u8);
-            if let Some(call_power_info) = func {
-                let call: CallNtPowerInformationFn = std::mem::transmute(call_power_info);
-                let mut info: ProcessorPowerInformation = std::mem::zeroed();
-                let status = call(
-                    11, // ProcessorInformation
-                    std::ptr::null(),
-                    0,
-                    &mut info as *mut _ as *mut std::ffi::c_void,
-                    std::mem::size_of::<ProcessorPowerInformation>() as u32,
-                );
-                if status >= 0 && info.current_mhz > 0 {
-                    mhz = Some(info.current_mhz as f32);
-                }
-            }
-            FreeLibrary(module);
-            mhz
+        let mut info = ProcessorPowerInformation::default();
+        // SAFETY: Output buffer is stack-allocated, aligned, and its exact byte size is passed.
+        let status = unsafe {
+            CallNtPowerInformation(
+                ProcessorInformation,
+                std::ptr::null(),
+                0,
+                &mut info as *mut _ as *mut std::ffi::c_void,
+                std::mem::size_of::<ProcessorPowerInformation>() as u32,
+            )
+        };
+        if status >= 0 && info.current_mhz > 0 {
+            Some(info.current_mhz as f32)
+        } else {
+            None
         }
     }
     #[cfg(not(windows))]
@@ -182,6 +166,7 @@ pub fn read_cpu_model() -> Option<String> {
             HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExA, RegQueryValueExA,
         };
 
+        // SAFETY: NUL-terminated ASCII registry key/value names and valid output buffers passed to RegOpenKeyExA / RegQueryValueExA.
         unsafe {
             let subkey = c"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0";
             let value_name = c"ProcessorNameString";

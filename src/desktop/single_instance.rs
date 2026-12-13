@@ -29,21 +29,27 @@ impl ApplicationService {
     /// Focus and un-minimize the existing window.
     pub fn present_window(&self) -> zbus::fdo::Result<()> {
         tracing::info!("received PresentWindow RPC from secondary instance");
-        let _ = self.action_sender.send(DesktopAction::PresentWindow);
+        if let Err(err) = self.action_sender.send(DesktopAction::PresentWindow) {
+            tracing::debug!(error = %err, "desktop action listener closed during PresentWindow");
+        }
         Ok(())
     }
 
     /// Desktop application activation hook (GNOME / freedesktop convention).
     pub fn activate(&self) -> zbus::fdo::Result<()> {
         tracing::info!("received Activate RPC from desktop environment");
-        let _ = self.action_sender.send(DesktopAction::PresentWindow);
+        if let Err(err) = self.action_sender.send(DesktopAction::PresentWindow) {
+            tracing::debug!(error = %err, "desktop action listener closed during Activate");
+        }
         Ok(())
     }
 
     /// Cleanly quit the running application.
     pub fn quit(&self) -> zbus::fdo::Result<()> {
         tracing::info!("received Quit RPC from desktop environment");
-        let _ = self.action_sender.send(DesktopAction::Quit);
+        if let Err(err) = self.action_sender.send(DesktopAction::Quit) {
+            tracing::debug!(error = %err, "desktop action listener closed during Quit");
+        }
         Ok(())
     }
 }

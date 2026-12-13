@@ -35,7 +35,10 @@ impl WindowsHardwareProvider {
             .as_deref()
             .and_then(crate::service::windows::profiles::resolve_board_profile);
 
-        #[allow(unused_mut)]
+        #[allow(
+            unused_mut,
+            reason = "sampler is mutated only when #[cfg(windows)] records initial times"
+        )]
         let mut sampler = cpu::WindowsCpuSampler::new();
         #[cfg(windows)]
         if let Some(initial_times) = cpu::query_system_times() {

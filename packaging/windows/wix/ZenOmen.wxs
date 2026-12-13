@@ -41,7 +41,7 @@
                           Account="NT AUTHORITY\LocalSystem"
                           ErrorControl="normal"
                           Interactive="no">
-            <ServiceConfig DelayedAutoStart="yes" OnInstall="yes" OnReinstall="yes" />
+            <ServiceConfig DelayedAutoStart="no" OnInstall="yes" OnReinstall="yes" />
           </ServiceInstall>
           <ServiceControl Id="ServiceControl"
                           Name="ZenOmenHardwareService"

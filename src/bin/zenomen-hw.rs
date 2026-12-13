@@ -14,9 +14,23 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--install-service") {
-        info!("Registering ZenOmen hardware service in SCM...");
+        info!("Registering and starting ZenOmen hardware service in SCM...");
         zenomen::service::windows::lifecycle::register_service()?;
-        println!("Service successfully registered.");
+        println!("Service successfully registered and started.");
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--start-service") {
+        info!("Starting ZenOmen hardware service in SCM...");
+        zenomen::service::windows::lifecycle::start_service()?;
+        println!("Service successfully started.");
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--stop-service") {
+        info!("Stopping ZenOmen hardware service in SCM...");
+        zenomen::service::windows::lifecycle::stop_service()?;
+        println!("Service successfully stopped.");
         return Ok(());
     }
 

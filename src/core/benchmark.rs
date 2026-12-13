@@ -65,6 +65,8 @@ fn read_from_windows_process_memory() -> Result<MemoryMetrics, io::Error> {
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+    // SAFETY: `counters` is a plain C struct initialized immediately with `size_of::<PROCESS_MEMORY_COUNTERS_EX>()`
+    // and passed with matching byte size to `K32GetProcessMemoryInfo` for the current process handle.
     unsafe {
         let mut counters: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
         counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
@@ -191,6 +193,7 @@ pub const USER_HZ: u64 = 100;
 pub fn get_clock_ticks_per_second() -> u64 {
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: `sysconf(_SC_CLK_TCK)` is thread-safe and takes an immutable integer selector.
         let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
         if ticks > 0 {
             return ticks as u64;
@@ -200,7 +203,10 @@ pub fn get_clock_ticks_per_second() -> u64 {
     {
         return 10_000_000; // 100-nanosecond FILETIME intervals
     }
-    #[allow(unreachable_code)]
+    #[allow(
+        unreachable_code,
+        reason = "fallback USER_HZ is only reachable on non-Linux, non-Windows targets"
+    )]
     USER_HZ
 }
 
@@ -223,6 +229,7 @@ pub fn read_cpu_sample() -> Result<CpuSample, io::Error> {
         use windows_sys::Win32::Foundation::FILETIME;
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
+        // SAFETY: All four `FILETIME` pointers are stack-allocated, aligned, and non-aliasing for `GetProcessTimes`.
         unsafe {
             let mut creation: FILETIME = std::mem::zeroed();
             let mut exit: FILETIME = std::mem::zeroed();

@@ -28,6 +28,13 @@ use crate::service::HardwareServiceClient;
 /// Target sampling interval: 1 Hz (1 second) per project specification.
 pub const SAMPLING_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Forward an [`AppEvent`] without panicking or silently ignoring a dropped UI channel.
+fn emit_event(sender: &Sender<AppEvent>, event: AppEvent) {
+    if sender.send(event).is_err() {
+        tracing::debug!("event receiver dropped; skipping worker event");
+    }
+}
+
 /// Spawns the dedicated monitoring worker thread.
 ///
 /// Dispatches initial capabilities and first reading, then maintains the 1 Hz
@@ -73,25 +80,35 @@ pub fn spawn_monitoring_worker(
 
             // 4. Dispatch initial service probe status
             let initial_status = client.status();
-            let _ = event_sender.send(AppEvent::ServiceStatusChanged(initial_status.clone()));
+            emit_event(
+                &event_sender,
+                AppEvent::ServiceStatusChanged(initial_status.clone()),
+            );
 
             if initial_status.is_connected() {
                 let polkit = client
                     .check_polkit_status()
                     .unwrap_or_else(|e| format!("Check failed: {e}"));
-                let _ = event_sender.send(AppEvent::PolkitStatusChanged(polkit));
+                emit_event(&event_sender, AppEvent::PolkitStatusChanged(polkit));
                 if let Ok((mode, _)) = client.get_fan_status() {
-                    let _ = event_sender.send(AppEvent::FanModeChanged(Ok(mode)));
+                    emit_event(&event_sender, AppEvent::FanModeChanged(Ok(mode)));
                 }
                 if let Ok(profile) = client.get_power_profile() {
-                    let _ = event_sender.send(AppEvent::PowerProfileChanged(Ok(
-                        crate::service::types::PowerProfileResult::verified(profile.clone(), profile),
-                    )));
+                    emit_event(
+                        &event_sender,
+                        AppEvent::PowerProfileChanged(Ok(
+                            crate::service::types::PowerProfileResult::verified(
+                                profile.clone(),
+                                profile,
+                            ),
+                        )),
+                    );
                 }
             } else {
-                let _ = event_sender.send(AppEvent::PolkitStatusChanged(
-                    "Service disconnected".to_string(),
-                ));
+                emit_event(
+                    &event_sender,
+                    AppEvent::PolkitStatusChanged("Service disconnected".to_string()),
+                );
             }
 
             // Initial dual-process memory sample (WIN-08 / MON-12)
@@ -105,16 +122,19 @@ pub fn spawn_monitoring_worker(
                     ..Default::default()
                 }
             });
-            let _ = event_sender.send(AppEvent::MemoryTelemetryUpdated(
-                crate::hardware::process_memory::ZenomenMemoryTelemetry::new(
-                    init_gui_mem,
-                    init_svc_mem,
+            emit_event(
+                &event_sender,
+                AppEvent::MemoryTelemetryUpdated(
+                    crate::hardware::process_memory::ZenomenMemoryTelemetry::new(
+                        init_gui_mem,
+                        init_svc_mem,
+                    ),
                 ),
-            ));
+            );
 
             // Initial display refresh rate detection
             let init_hz = crate::core::profile_orchestrator::get_active_refresh_rate();
-            let _ = event_sender.send(AppEvent::DisplayRefreshRateChanged(init_hz));
+            emit_event(&event_sender, AppEvent::DisplayRefreshRateChanged(init_hz));
 
             // 4. Deadline loop with channel timeout scheduling
             let (mut current_config, _) = crate::config::default_config_path()
@@ -216,8 +236,10 @@ pub fn spawn_monitoring_worker(
                                 tracing::debug!("event receiver disconnected; exiting worker");
                                 break;
                             }
-                            let _ =
-                                event_sender.send(AppEvent::ConfigLoaded(current_config.clone()));
+                            emit_event(
+                                &event_sender,
+                                AppEvent::ConfigLoaded(current_config.clone()),
+                            );
                         }
                         AppCommand::UpdateConfig(config) => {
                             let mut new_config = config;
@@ -227,50 +249,71 @@ pub fn spawn_monitoring_worker(
                             {
                                 tracing::error!(error = %e, "failed to persist config");
                             }
-                            let _ =
-                                crate::desktop::set_autostart_enabled(new_config.general.autostart);
+                            if let Err(e) =
+                                crate::desktop::set_autostart_enabled(new_config.general.autostart)
+                            {
+                                tracing::warn!(error = %e, "failed to apply autostart setting");
+                            }
                             let ms = new_config.telemetry.polling_interval_ms;
                             sampling_interval = Duration::from_millis(ms);
                             deadline = Instant::now() + sampling_interval;
                             current_config = new_config.clone();
-                            let _ = event_sender.send(AppEvent::ConfigLoaded(new_config));
+                            emit_event(&event_sender, AppEvent::ConfigLoaded(new_config));
                         }
                         AppCommand::SetPollingInterval(ms) => {
                             current_config.telemetry.polling_interval_ms = ms;
                             current_config.sanitize();
-                            if let Some(path) = crate::config::default_config_path() {
-                                let _ = crate::config::save_atomic(&path, &current_config);
+                            if let Some(path) = crate::config::default_config_path()
+                                && let Err(e) = crate::config::save_atomic(&path, &current_config)
+                            {
+                                tracing::error!(error = %e, "failed to persist polling interval");
                             }
                             sampling_interval =
                                 Duration::from_millis(current_config.telemetry.polling_interval_ms);
                             deadline = Instant::now() + sampling_interval;
-                            let _ =
-                                event_sender.send(AppEvent::ConfigLoaded(current_config.clone()));
+                            emit_event(
+                                &event_sender,
+                                AppEvent::ConfigLoaded(current_config.clone()),
+                            );
                         }
                         AppCommand::SetAutostart(enabled) => {
                             current_config.general.autostart = enabled;
-                            let _ = crate::desktop::set_autostart_enabled(enabled);
-                            if let Some(path) = crate::config::default_config_path() {
-                                let _ = crate::config::save_atomic(&path, &current_config);
+                            if let Err(e) = crate::desktop::set_autostart_enabled(enabled) {
+                                tracing::warn!(error = %e, "failed to toggle autostart setting");
                             }
-                            let _ =
-                                event_sender.send(AppEvent::ConfigLoaded(current_config.clone()));
+                            if let Some(path) = crate::config::default_config_path()
+                                && let Err(e) = crate::config::save_atomic(&path, &current_config)
+                            {
+                                tracing::error!(error = %e, "failed to persist autostart config");
+                            }
+                            emit_event(
+                                &event_sender,
+                                AppEvent::ConfigLoaded(current_config.clone()),
+                            );
                         }
                         AppCommand::SetStartMinimized(enabled) => {
                             current_config.general.start_minimized = enabled;
-                            if let Some(path) = crate::config::default_config_path() {
-                                let _ = crate::config::save_atomic(&path, &current_config);
+                            if let Some(path) = crate::config::default_config_path()
+                                && let Err(e) = crate::config::save_atomic(&path, &current_config)
+                            {
+                                tracing::error!(error = %e, "failed to persist start-minimized config");
                             }
-                            let _ =
-                                event_sender.send(AppEvent::ConfigLoaded(current_config.clone()));
+                            emit_event(
+                                &event_sender,
+                                AppEvent::ConfigLoaded(current_config.clone()),
+                            );
                         }
                         AppCommand::SetCloseToTray(enabled) => {
                             current_config.general.close_to_tray = enabled;
-                            if let Some(path) = crate::config::default_config_path() {
-                                let _ = crate::config::save_atomic(&path, &current_config);
+                            if let Some(path) = crate::config::default_config_path()
+                                && let Err(e) = crate::config::save_atomic(&path, &current_config)
+                            {
+                                tracing::error!(error = %e, "failed to persist close-to-tray config");
                             }
-                            let _ =
-                                event_sender.send(AppEvent::ConfigLoaded(current_config.clone()));
+                            emit_event(
+                                &event_sender,
+                                AppEvent::ConfigLoaded(current_config.clone()),
+                            );
                         }
                         AppCommand::CheckForUpdates => {
                             if update_check_in_flight.swap(true, Ordering::SeqCst) {
@@ -278,9 +321,12 @@ pub fn spawn_monitoring_worker(
                                     "update check already in flight; ignoring duplicate request"
                                 );
                             } else {
-                                let _ = event_sender.send(AppEvent::UpdateStatusChanged(
-                                    crate::update::UpdateStatus::Checking,
-                                ));
+                                emit_event(
+                                    &event_sender,
+                                    AppEvent::UpdateStatusChanged(
+                                        crate::update::UpdateStatus::Checking,
+                                    ),
+                                );
                                 let tx = event_sender.clone();
                                 let flag = Arc::clone(&update_check_in_flight);
                                 let fail_flag = Arc::clone(&update_check_in_flight);
@@ -303,7 +349,7 @@ pub fn spawn_monitoring_worker(
                                                 e.to_string(),
                                             ),
                                         };
-                                        let _ = tx.send(AppEvent::UpdateStatusChanged(status));
+                                        emit_event(&tx, AppEvent::UpdateStatusChanged(status));
                                         flag.store(false, Ordering::SeqCst);
                                     });
                                 if let Err(e) = spawned {
@@ -320,7 +366,7 @@ pub fn spawn_monitoring_worker(
                             // Announce the in-flight write before the D-Bus call:
                             // the Polkit prompt can take seconds, and the UI must
                             // not look idle while the hardware is being changed.
-                            let _ = event_sender.send(AppEvent::FanModeRequested(mode.clone()));
+                            emit_event(&event_sender, AppEvent::FanModeRequested(mode.clone()));
                             let c = client.clone();
                             let tx = event_sender.clone();
                             execute_mutating_action(
@@ -388,45 +434,87 @@ pub fn spawn_monitoring_worker(
                             );
                         }
                         AppCommand::DismissControlError => {
-                            let _ = event_sender.send(AppEvent::ControlErrorDismissed);
+                            emit_event(&event_sender, AppEvent::ControlErrorDismissed);
                         }
                         AppCommand::RequestServiceElevation => {
                             tracing::info!("requesting privileged service elevation");
                             let tx = event_sender.clone();
                             let c = client.clone();
-                            thread::spawn(move || {
-                                let res = crate::desktop::request_service_elevation();
-                                match res {
-                                    Ok(()) => {
-                                        tracing::info!("service elevation succeeded, re-probing hardware service");
-                                        thread::sleep(Duration::from_millis(500));
-                                        let status = c.status();
-                                        let _ = tx.send(AppEvent::ServiceStatusChanged(status.clone()));
-                                        if status.is_connected() {
-                                            let _ = tx.send(AppEvent::ControlErrorDismissed);
-                                            let polkit = c
-                                                .check_polkit_status()
-                                                .unwrap_or_else(|e| format!("Check failed: {e}"));
-                                            let _ = tx.send(AppEvent::PolkitStatusChanged(polkit));
-                                            if let Ok((mode, _)) = c.get_fan_status() {
-                                                let _ = tx.send(AppEvent::FanModeChanged(Ok(mode)));
+                            if let Err(e) = thread::Builder::new()
+                                .name("zenomen-service-elevate".to_string())
+                                .spawn(move || {
+                                    let res = crate::desktop::request_service_elevation();
+                                    match res {
+                                        Ok(()) => {
+                                            tracing::info!(
+                                                "service elevation succeeded, re-probing hardware service"
+                                            );
+                                            let mut status = c.status();
+                                            for _ in 0..5 {
+                                                if status.is_connected() {
+                                                    break;
+                                                }
+                                                thread::sleep(Duration::from_millis(150));
+                                                status = c.status();
                                             }
-                                            if let Ok(profile) = c.get_power_profile() {
-                                                let _ = tx.send(AppEvent::PowerProfileChanged(Ok(
-                                                    crate::service::types::PowerProfileResult::verified(profile.clone(), profile),
-                                                )));
+                                            emit_event(
+                                                &tx,
+                                                AppEvent::ServiceStatusChanged(status.clone()),
+                                            );
+                                            if status.is_connected() {
+                                                emit_event(&tx, AppEvent::ControlErrorDismissed);
+                                                let polkit = c
+                                                    .check_polkit_status()
+                                                    .unwrap_or_else(|e| format!("Check failed: {e}"));
+                                                emit_event(
+                                                    &tx,
+                                                    AppEvent::PolkitStatusChanged(polkit),
+                                                );
+                                                if let Ok((mode, _)) = c.get_fan_status() {
+                                                    emit_event(
+                                                        &tx,
+                                                        AppEvent::FanModeChanged(Ok(mode)),
+                                                    );
+                                                }
+                                                if let Ok(profile) = c.get_power_profile() {
+                                                    emit_event(
+                                                        &tx,
+                                                        AppEvent::PowerProfileChanged(Ok(
+                                                            crate::service::types::PowerProfileResult::verified(
+                                                                profile.clone(),
+                                                                profile,
+                                                            ),
+                                                        )),
+                                                    );
+                                                }
                                             }
                                         }
+                                        Err(e) => {
+                                            tracing::warn!(
+                                                error = %e,
+                                                "service elevation failed or cancelled"
+                                            );
+                                        }
                                     }
-                                    Err(e) => {
-                                        tracing::warn!(error = %e, "service elevation failed or cancelled");
-                                    }
-                                }
-                            });
+                                })
+                            {
+                                tracing::warn!(error = %e, "could not spawn elevation thread");
+                            }
                         }
                         AppCommand::Shutdown => {
-                            tracing::debug!("shutdown command received; restoring refresh rate and exiting worker");
-                            let _ = crate::core::profile_orchestrator::restore_default_refresh_rate(&current_config);
+                            tracing::debug!(
+                                "shutdown command received; restoring refresh rate and exiting worker"
+                            );
+                            if let Err(e) =
+                                crate::core::profile_orchestrator::restore_default_refresh_rate(
+                                    &current_config,
+                                )
+                            {
+                                tracing::debug!(
+                                    error = %e,
+                                    "skipped default refresh rate restore on shutdown"
+                                );
+                            }
                             break;
                         }
                     }
@@ -441,16 +529,19 @@ pub fn spawn_monitoring_worker(
                     status_check_tick = status_check_tick.wrapping_add(1);
                     if status_check_tick.is_multiple_of(5) {
                         let status = client.status();
-                        let _ = event_sender.send(AppEvent::ServiceStatusChanged(status.clone()));
+                        emit_event(&event_sender, AppEvent::ServiceStatusChanged(status.clone()));
                         if status.is_connected() {
                             let polkit = client
                                 .check_polkit_status()
                                 .unwrap_or_else(|e| format!("Check failed: {e}"));
-                            let _ = event_sender.send(AppEvent::PolkitStatusChanged(polkit));
+                            emit_event(&event_sender, AppEvent::PolkitStatusChanged(polkit));
                         } else {
-                            let _ = event_sender.send(AppEvent::PolkitStatusChanged(
-                                "Service disconnected".to_string(),
-                            ));
+                            emit_event(
+                                &event_sender,
+                                AppEvent::PolkitStatusChanged(
+                                    "Service disconnected".to_string(),
+                                ),
+                            );
                         }
                     }
 
@@ -470,12 +561,15 @@ pub fn spawn_monitoring_worker(
                                 ..Default::default()
                             }
                         });
-                        let _ = event_sender.send(AppEvent::MemoryTelemetryUpdated(
-                            crate::hardware::process_memory::ZenomenMemoryTelemetry::new(
-                                gui_mem,
-                                service_mem,
+                        emit_event(
+                            &event_sender,
+                            AppEvent::MemoryTelemetryUpdated(
+                                crate::hardware::process_memory::ZenomenMemoryTelemetry::new(
+                                    gui_mem,
+                                    service_mem,
+                                ),
                             ),
-                        ));
+                        );
                     }
 
                     deadline += sampling_interval;
@@ -580,25 +674,42 @@ fn execute_mutating_action_with_timeout<F, R>(
             action = name,
             "rejected: another hardware change is in flight"
         );
-        let _ = event_sender.send(event_builder(Err(
-            "Another hardware change is still in progress".to_string(),
-        )));
+        emit_event(
+            &event_sender,
+            event_builder(Err(
+                "Another hardware change is still in progress".to_string()
+            )),
+        );
         return;
     }
 
     let guard = InFlightGuard(Arc::clone(in_flight));
-    let _ = std::thread::Builder::new()
+    let event_sender_ctrl = event_sender.clone();
+    if let Err(err) = std::thread::Builder::new()
         .name(format!("zenomen-ctrl-{name}"))
         .spawn(move || {
-            let (tx, rx) = mpsc::channel();
-            let _ = std::thread::Builder::new()
+            let (tx, rx) = mpsc::sync_channel(1);
+            if let Err(spawn_err) = std::thread::Builder::new()
                 .name(format!("zenomen-rpc-{name}"))
                 .spawn(move || {
                     let res = f();
                     // Release the guard as soon as the hardware operation finishes.
                     drop(guard);
-                    let _ = tx.send(res);
-                });
+                    if tx.send(res).is_err() {
+                        tracing::debug!(
+                            action = name,
+                            "RPC caller timed out before result arrived"
+                        );
+                    }
+                })
+            {
+                tracing::error!(action = name, error = %spawn_err, "failed to spawn RPC thread");
+                emit_event(
+                    &event_sender_ctrl,
+                    event_builder(Err(format!("Failed to spawn control thread: {spawn_err}"))),
+                );
+                return;
+            }
             let res = match rx.recv_timeout(timeout) {
                 Ok(r) => r,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -636,8 +747,12 @@ fn execute_mutating_action_with_timeout<F, R>(
                     "hardware mutating action completed successfully"
                 );
             }
-            let _ = event_sender.send(event_builder(res));
-        });
+            emit_event(&event_sender_ctrl, event_builder(res));
+        })
+    {
+        in_flight.store(false, Ordering::SeqCst);
+        tracing::error!(action = name, error = %err, "failed to spawn control thread");
+    }
 }
 
 /// Releases the single in-flight slot when the mutating action ends, however it ends.
