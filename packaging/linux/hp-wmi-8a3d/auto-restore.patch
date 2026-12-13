@@ -1,0 +1,110 @@
+--- a/hp-wmi.c
++++ b/hp-wmi.c
+@@ -41,0 +42 @@
++MODULE_VERSION("zenomen-8a3d-auto-v1");
+@@ -804,0 +806,76 @@
++/*
++ * 8A3D/F.22 must not enter the generic Victus S fan-level reset path.
++ * Keep its existing tachometer and platform profile routing.
++ */
++static bool is_victus_8a3d_f22(void)
++{
++	const char *board = dmi_get_system_info(DMI_BOARD_NAME);
++	const char *bios = dmi_get_system_info(DMI_BIOS_VERSION);
++
++	return board && bios && !strcmp(board, "8A3D") && !strcmp(bios, "F.22");
++}
++
++static int victus_8a3d_fan_mode(void)
++{
++	u8 data[4] = {};
++	int ret;
++
++	ret = hp_wmi_perform_query(HPWMI_FAN_SPEED_MAX_GET_QUERY, HPWMI_GM,
++				   data, sizeof(u8), sizeof(data));
++	if (ret)
++		return ret < 0 ? ret : -EIO;
++	if (data[0] > 1)
++		return -EIO;
++
++	return data[0] ? PWM_MODE_MAX : PWM_MODE_AUTO;
++}
++
++static int victus_8a3d_restore_auto(struct hp_wmi_hwmon_priv *priv)
++{
++	int profile = omen_thermal_profile_get();
++	int ret, fallback;
++
++	/* Use the Windows-validated Balanced target if EC readback is unknown. */
++	if (profile != 0x00 && profile != 0x01 && profile != 0x03) {
++		pr_warn_ratelimited("8A3D: EC profile unavailable, using Balanced for Auto restore\n");
++		profile = 0x00;
++	}
++
++	ret = hp_wmi_fan_speed_max_set(0);
++	if (ret < 0)
++		goto fallback_max;
++
++	ret = hp_wmi_get_fan_count_userdefine_trigger();
++	if (ret != 2) {
++		ret = ret < 0 ? ret : -EIO;
++		goto fallback_max;
++	}
++
++	ret = omen_thermal_profile_set(profile);
++	if (ret < 0)
++		goto fallback_max;
++
++	ret = victus_8a3d_fan_mode();
++	if (ret != PWM_MODE_AUTO) {
++		ret = ret < 0 ? ret : -EIO;
++		goto fallback_max;
++	}
++
++	priv->mode = PWM_MODE_AUTO;
++	cancel_delayed_work(&priv->keep_alive_dwork);
++	return 0;
++
++fallback_max:
++	fallback = hp_wmi_fan_speed_max_set(1);
++	if (fallback >= 0 && victus_8a3d_fan_mode() == PWM_MODE_MAX) {
++		priv->mode = PWM_MODE_MAX;
++		mod_delayed_work(system_wq, &priv->keep_alive_dwork,
++				 secs_to_jiffies(KEEP_ALIVE_DELAY_SECS));
++	} else {
++		priv->mode = U8_MAX;
++		cancel_delayed_work(&priv->keep_alive_dwork);
++		pr_err_ratelimited("8A3D: failed to verify Max recovery after Auto failed\n");
++	}
++	return ret;
++}
++
+@@ -2466,0 +2544,8 @@
++		if (is_victus_8a3d_f22()) {
++			guard(mutex)(&priv->lock);
++			ret = victus_8a3d_fan_mode();
++			if (ret < 0)
++				return ret;
++			*val = ret;
++			return 0;
++		}
+@@ -2524,0 +2610,2 @@
++			if (is_victus_8a3d_f22())
++				return victus_8a3d_restore_auto(priv);
+@@ -2561,0 +2649,2 @@
++	if (is_victus_8a3d_f22() && priv->mode != PWM_MODE_MAX)
++		return;
+@@ -2649,0 +2739 @@
++	INIT_DELAYED_WORK(&priv->keep_alive_dwork, hp_wmi_hwmon_keep_alive_handler);
+@@ -2658 +2747,0 @@
+-	INIT_DELAYED_WORK(&priv->keep_alive_dwork, hp_wmi_hwmon_keep_alive_handler);
+@@ -2659,0 +2749,9 @@
++	if (is_victus_8a3d_f22()) {
++		guard(mutex)(&priv->lock);
++		ret = victus_8a3d_fan_mode();
++		priv->mode = ret < 0 ? U8_MAX : ret;
++		if (priv->mode == PWM_MODE_MAX)
++			mod_delayed_work(system_wq, &priv->keep_alive_dwork,
++					 secs_to_jiffies(KEEP_ALIVE_DELAY_SECS));
++		return 0;
++	}

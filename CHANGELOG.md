@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [1.0.3] - 2026-12-13
 
 ### Added
+- Add an experimental Linux DKMS patch and a board, BIOS, and loaded-driver safety gate for restoring Auto on HP Victus 8A3D/F.22. Stock kernels still refuse the unsafe transition.
 - Linux Settings can download and verify an official x86-64 update, install it through PackageKit or replace a writable AppImage, and restart ZenOmen when the installation succeeds.
 - Canonical repository agent and contributor governance files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTRIBUTING.md`.
 - Global Pull Request rules in `.github/PULL_REQUEST_TEMPLATE.md` enforcing `CHANGELOG.md` updates before merge, `.planning/` exclusion, disk-space checks (`df -h`), and test verification.
