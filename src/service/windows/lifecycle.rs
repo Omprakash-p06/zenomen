@@ -58,6 +58,7 @@ struct ScHandleGuard(windows_sys::Win32::System::Services::SC_HANDLE);
 impl Drop for ScHandleGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // SAFETY: `self.0` is an owned non-null `SC_HANDLE` not yet closed.
             unsafe {
                 windows_sys::Win32::System::Services::CloseServiceHandle(self.0);
             }
@@ -71,6 +72,7 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
+// SAFETY: Caller guarantees `service` is a valid open `SC_HANDLE` with `SERVICE_QUERY_STATUS`.
 unsafe fn wait_for_service_state(
     service: windows_sys::Win32::System::Services::SC_HANDLE,
     desired_state: u32,
@@ -81,8 +83,11 @@ unsafe fn wait_for_service_state(
 
     let deadline = std::time::Instant::now() + timeout;
     loop {
+        // SAFETY: `SERVICE_STATUS` is a C struct with no non-zero invariants; `service` is valid.
         let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: `service` is valid and `status` is stack-allocated and writable.
         if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+            // SAFETY: Reads thread-local Win32 error code immediately after failed Win32 call.
             let err = unsafe { GetLastError() };
             return Err(HardwareControlError::IoError(format!(
                 "QueryServiceStatus failed with Win32 error {err}"
@@ -102,6 +107,7 @@ unsafe fn wait_for_service_state(
 }
 
 #[cfg(windows)]
+// SAFETY: Caller guarantees `service` is a valid open `SC_HANDLE` with `SERVICE_STOP | SERVICE_QUERY_STATUS`.
 unsafe fn stop_service_handle(
     service: windows_sys::Win32::System::Services::SC_HANDLE,
 ) -> Result<(), HardwareControlError> {
@@ -111,8 +117,11 @@ unsafe fn stop_service_handle(
         SERVICE_STOP_PENDING, SERVICE_STOPPED,
     };
 
+    // SAFETY: `SERVICE_STATUS` is zero-initializable; `service` is valid per caller contract.
     let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `service` is valid and `status` is writable.
     if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+        // SAFETY: Reads thread-local Win32 error code immediately after failed Win32 call.
         let err = unsafe { GetLastError() };
         return Err(HardwareControlError::IoError(format!(
             "QueryServiceStatus failed with Win32 error {err}"
@@ -124,8 +133,11 @@ unsafe fn stop_service_handle(
     }
 
     if status.dwCurrentState != SERVICE_STOP_PENDING {
+        // SAFETY: `stop_status` is zero-initializable C struct for output.
         let mut stop_status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: `service` has stop rights and `stop_status` is writable.
         if unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut stop_status) } == 0 {
+            // SAFETY: Reads thread-local Win32 error code immediately after failed Win32 call.
             let err = unsafe { GetLastError() };
             if err == ERROR_SERVICE_NOT_ACTIVE {
                 return Ok(());
@@ -136,6 +148,7 @@ unsafe fn stop_service_handle(
         }
     }
 
+    // SAFETY: `service` remains open for query status polling.
     unsafe {
         wait_for_service_state(service, SERVICE_STOPPED, std::time::Duration::from_secs(15))
     }?;
@@ -143,6 +156,7 @@ unsafe fn stop_service_handle(
 }
 
 #[cfg(windows)]
+// SAFETY: Caller guarantees `service` is a valid open `SC_HANDLE` with `SERVICE_START | SERVICE_QUERY_STATUS`.
 unsafe fn ensure_service_running(
     service: windows_sys::Win32::System::Services::SC_HANDLE,
 ) -> Result<(), HardwareControlError> {
@@ -152,8 +166,11 @@ unsafe fn ensure_service_running(
         SERVICE_STOP_PENDING, SERVICE_STOPPED, StartServiceW,
     };
 
+    // SAFETY: `SERVICE_STATUS` is zero-initializable C struct; `service` is valid per caller contract.
     let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `service` is valid and `status` is writable.
     if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+        // SAFETY: Reads thread-local Win32 error code immediately after failed Win32 call.
         let err = unsafe { GetLastError() };
         return Err(HardwareControlError::IoError(format!(
             "QueryServiceStatus failed with Win32 error {err}"
@@ -165,6 +182,7 @@ unsafe fn ensure_service_running(
     }
 
     if status.dwCurrentState == SERVICE_STOP_PENDING {
+        // SAFETY: `service` remains open for query status polling.
         unsafe {
             wait_for_service_state(service, SERVICE_STOPPED, std::time::Duration::from_secs(15))
         }?;
@@ -172,8 +190,10 @@ unsafe fn ensure_service_running(
     }
 
     if status.dwCurrentState == SERVICE_STOPPED
+        // SAFETY: `service` has `SERVICE_START` rights and takes zero arguments (`NULL`).
         && unsafe { StartServiceW(service, 0, std::ptr::null()) } == 0
     {
+        // SAFETY: Reads thread-local Win32 error code immediately after failed Win32 call.
         let err = unsafe { GetLastError() };
         if err != ERROR_SERVICE_ALREADY_RUNNING {
             return Err(HardwareControlError::IoError(format!(
@@ -184,7 +204,9 @@ unsafe fn ensure_service_running(
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
+        // SAFETY: `service` is valid and `status` is writable.
         if unsafe { QueryServiceStatus(service, &mut status) } == 0 {
+            // SAFETY: Reads thread-local Win32 error code immediately after failed Win32 call.
             let err = unsafe { GetLastError() };
             return Err(HardwareControlError::IoError(format!(
                 "QueryServiceStatus failed with Win32 error {err}"
@@ -256,6 +278,8 @@ pub fn register_service_at(exe_path: &Path) -> Result<(), HardwareControlError> 
         let name_wide = to_wide_null(SERVICE_NAME);
         let display_wide = to_wide_null(SERVICE_DISPLAY_NAME);
 
+        // SAFETY: All wide string pointers are NUL-terminated and live across `CreateServiceW` /
+        // `ChangeServiceConfigW`, and all returned `SC_HANDLE`s are wrapped in `ScHandleGuard`.
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
             if scm.is_null() {
@@ -345,6 +369,7 @@ pub fn start_service() -> Result<(), HardwareControlError> {
         };
 
         let name_wide = to_wide_null(SERVICE_NAME);
+        // SAFETY: `name_wide` is NUL-terminated UTF-16 and all `SC_HANDLE`s are managed by `ScHandleGuard`.
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
             if scm.is_null() {
@@ -387,6 +412,7 @@ pub fn stop_service() -> Result<(), HardwareControlError> {
         };
 
         let name_wide = to_wide_null(SERVICE_NAME);
+        // SAFETY: `name_wide` is NUL-terminated UTF-16 and all `SC_HANDLE`s are managed by `ScHandleGuard`.
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
             if scm.is_null() {
@@ -429,7 +455,7 @@ pub fn uninstall_service() -> Result<(), HardwareControlError> {
         };
 
         let name_wide = to_wide_null(SERVICE_NAME);
-
+        // SAFETY: `name_wide` is NUL-terminated UTF-16 and all `SC_HANDLE`s are managed by `ScHandleGuard`.
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
             if scm.is_null() {
@@ -527,12 +553,14 @@ fn report_service_status(
         dwWaitHint: wait_hint,
     };
 
+    // SAFETY: `status_handle` was issued by SCM and `&status` is a valid `SERVICE_STATUS` struct.
     unsafe {
         SetServiceStatus(status_handle, &status);
     }
 }
 
 #[cfg(windows)]
+// SAFETY: Invoked by Windows SCM as the registered `LPHANDLER_FUNCTION_EX` callback.
 unsafe extern "system" fn service_ctrl_handler(
     dw_control: u32,
     _dw_event_type: u32,
@@ -563,6 +591,7 @@ unsafe extern "system" fn service_ctrl_handler(
 }
 
 #[cfg(windows)]
+// SAFETY: Invoked by Windows SCM as the `LPSERVICE_MAIN_FUNCTIONW` entrypoint.
 unsafe extern "system" fn service_main(
     _dw_num_service_args: u32,
     _lp_service_arg_vectors: *mut windows_sys::core::PWSTR,
@@ -574,6 +603,7 @@ unsafe extern "system" fn service_main(
 
     let name_wide = to_wide_null(SERVICE_NAME);
 
+    // SAFETY: `name_wide` is NUL-terminated UTF-16 and `service_ctrl_handler` matches the Win32 ABI.
     let status_handle = unsafe {
         RegisterServiceCtrlHandlerExW(
             name_wide.as_ptr(),
@@ -647,9 +677,11 @@ pub fn run_service() -> Result<(), HardwareControlError> {
             },
         ];
 
+        // SAFETY: `service_table` is NUL-terminated (`lpServiceName = null`) and `name_wide` outlives the dispatch call.
         let success = unsafe { StartServiceCtrlDispatcherW(service_table.as_ptr()) };
 
         if success == 0 {
+            // SAFETY: Reads thread-local Win32 error code immediately after failed dispatcher call.
             let err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             if err == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT {
                 tracing::info!(

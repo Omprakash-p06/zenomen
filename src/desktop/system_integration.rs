@@ -41,9 +41,11 @@ pub enum SystemIntegrationError {
 pub fn is_root() -> bool {
     #[cfg(unix)]
     {
+        // SAFETY: Standard POSIX libc `geteuid` symbol with no arguments and u32 return.
         unsafe extern "C" {
             fn geteuid() -> u32;
         }
+        // SAFETY: `geteuid()` reads process effective UID cleanly with no memory preconditions.
         unsafe { geteuid() == 0 }
     }
     #[cfg(not(unix))]
@@ -65,7 +67,9 @@ pub fn atomic_write_file(target: &Path, content: &str) -> Result<(), std::io::Er
         file.sync_all()?;
     }
     if let Err(e) = fs::rename(&temp_path, target) {
-        let _ = fs::remove_file(&temp_path);
+        if let Err(rm_err) = fs::remove_file(&temp_path) {
+            tracing::debug!(error = %rm_err, path = %temp_path.display(), "failed to clean up temp file after rename failure");
+        }
         return Err(e);
     }
     if let Some(dir) = target.parent().and_then(|p| fs::File::open(p).ok()) {
@@ -131,7 +135,9 @@ pub fn install() -> Result<(), SystemIntegrationError> {
 
     // Reload systemd and D-Bus, enable and restart zenomen-hw
     run_systemctl(&["daemon-reload"])?;
-    let _ = run_systemctl(&["reload", "dbus"]);
+    if let Err(err) = run_systemctl(&["reload", "dbus"]) {
+        tracing::warn!(error = %err, "failed to reload dbus; continuing systemd activation");
+    }
     run_systemctl(&["enable", "zenomen-hw"])?;
     run_systemctl(&["restart", "zenomen-hw"])?;
 
@@ -208,6 +214,7 @@ pub fn request_service_elevation() -> Result<(), String> {
             .collect();
         let params: Vec<u16> = "--install-service\0".encode_utf16().collect();
 
+        // SAFETY: `SHELLEXECUTEINFOW` is a plain C struct initialized immediately below.
         let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
         sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
         sei.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -216,7 +223,9 @@ pub fn request_service_elevation() -> Result<(), String> {
         sei.lpParameters = params.as_ptr();
         sei.nShow = SW_HIDE;
 
+        // SAFETY: `sei` fields point to NUL-terminated UTF-16 buffers that outlive the call.
         if unsafe { ShellExecuteExW(&mut sei) } == 0 {
+            // SAFETY: Reads thread-local Win32 error code from the failed `ShellExecuteExW`.
             let err = unsafe { GetLastError() };
             if err == ERROR_CANCELLED {
                 return Err("Administrator elevation was cancelled by the user.".to_string());
@@ -230,9 +239,12 @@ pub fn request_service_elevation() -> Result<(), String> {
             return Ok(());
         }
 
+        // SAFETY: `sei.hProcess` is a valid process handle returned by `ShellExecuteExW`.
         let wait_res = unsafe { WaitForSingleObject(sei.hProcess, 30_000) };
         let mut exit_code = 1u32;
+        // SAFETY: `sei.hProcess` is a live handle and `&mut exit_code` is aligned and writable.
         let got_exit = unsafe { GetExitCodeProcess(sei.hProcess, &mut exit_code) } != 0;
+        // SAFETY: `sei.hProcess` is an owned Win32 handle not yet closed.
         unsafe {
             CloseHandle(sei.hProcess);
         }

@@ -227,8 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-        })
-        .expect("spawning desktop action listener must succeed");
+        })?;
 
     // Select hardware provider: configurable via ZENOMEN_MOCK_SCENARIO env var
     let mock_scenario = std::env::var("ZENOMEN_MOCK_SCENARIO").ok().and_then(|val| {
@@ -325,8 +324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for event in event_receiver {
                 app_bridge.handle_event(event);
             }
-        })
-        .expect("spawning event pump must succeed");
+        })?;
 
     // Spawn monitoring worker on dedicated background thread
     let worker = spawn_monitoring_worker(provider, event_sender, commands);

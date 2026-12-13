@@ -84,19 +84,25 @@ impl StatusNotifierItem {
 
     /// User left-clicked or activated the tray item.
     pub fn activate(&self, _x: i32, _y: i32) -> zbus::fdo::Result<()> {
-        let _ = self.action_sender.send(DesktopAction::PresentWindow);
+        if let Err(err) = self.action_sender.send(DesktopAction::PresentWindow) {
+            tracing::debug!(error = %err, "tray action listener closed on Activate");
+        }
         Ok(())
     }
 
     /// User secondary-activated (middle clicked).
     pub fn secondary_activate(&self, _x: i32, _y: i32) -> zbus::fdo::Result<()> {
-        let _ = self.action_sender.send(DesktopAction::PresentWindow);
+        if let Err(err) = self.action_sender.send(DesktopAction::PresentWindow) {
+            tracing::debug!(error = %err, "tray action listener closed on SecondaryActivate");
+        }
         Ok(())
     }
 
     /// User right-clicked (context menu request).
     pub fn context_menu(&self, _x: i32, _y: i32) -> zbus::fdo::Result<()> {
-        let _ = self.action_sender.send(DesktopAction::PresentWindow);
+        if let Err(err) = self.action_sender.send(DesktopAction::PresentWindow) {
+            tracing::debug!(error = %err, "tray action listener closed on ContextMenu");
+        }
         Ok(())
     }
 
@@ -165,10 +171,14 @@ impl TrayDbusMenu {
         if event_id == "clicked" {
             match id {
                 1 => {
-                    let _ = self.action_sender.send(DesktopAction::PresentWindow);
+                    if let Err(err) = self.action_sender.send(DesktopAction::PresentWindow) {
+                        tracing::debug!(error = %err, "tray action listener closed on Open ZenOmen");
+                    }
                 }
                 2 => {
-                    let _ = self.action_sender.send(DesktopAction::Quit);
+                    if let Err(err) = self.action_sender.send(DesktopAction::Quit) {
+                        tracing::debug!(error = %err, "tray action listener closed on Quit ZenOmen");
+                    }
                 }
                 _ => {}
             }

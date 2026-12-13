@@ -139,11 +139,17 @@ pub fn register_tray_icon(
                 };
 
                 if hwnd.is_null() {
+                    // SAFETY: Reads Win32 last error immediately following failed `CreateWindowExW`.
                     let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
-                    let _ = init_tx.send(Err(DesktopError::Win32 {
-                        code,
-                        message: "Failed to create hidden tray message window".to_string(),
-                    }));
+                    if init_tx
+                        .send(Err(DesktopError::Win32 {
+                            code,
+                            message: "Failed to create hidden tray message window".to_string(),
+                        }))
+                        .is_err()
+                    {
+                        tracing::debug!("tray caller dropped receiver before init error delivery");
+                    }
                     return;
                 }
 
@@ -169,19 +175,28 @@ pub fn register_tray_icon(
 
                 let success = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
                 if success == 0 {
+                    // SAFETY: Reads Win32 last error immediately following failed `Shell_NotifyIconW`.
                     let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+                    // SAFETY: `sender_raw` was created with `Box::into_raw` above and `hwnd` owns it.
                     unsafe {
                         let _ = Box::from_raw(sender_raw);
                         DestroyWindow(hwnd);
                     }
-                    let _ = init_tx.send(Err(DesktopError::Win32 {
-                        code,
-                        message: "Shell_NotifyIconW NIM_ADD failed".to_string(),
-                    }));
+                    if init_tx
+                        .send(Err(DesktopError::Win32 {
+                            code,
+                            message: "Shell_NotifyIconW NIM_ADD failed".to_string(),
+                        }))
+                        .is_err()
+                    {
+                        tracing::debug!("tray caller dropped receiver before NIM_ADD error");
+                    }
                     return;
                 }
 
-                let _ = init_tx.send(Ok(TrayHandle { nid, hwnd }));
+                if init_tx.send(Ok(TrayHandle { nid, hwnd })).is_err() {
+                    tracing::debug!("tray caller dropped receiver before handle delivery");
+                }
 
                 let mut msg = unsafe { std::mem::zeroed() };
                 while unsafe { GetMessageW(&mut msg, hwnd, 0, 0) } > 0 {

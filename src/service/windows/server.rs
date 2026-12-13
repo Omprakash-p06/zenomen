@@ -139,34 +139,27 @@ pub fn handle_request(
             };
             let power_profile_status = p_res.as_ref().ok().map(|p| p.status);
 
-            let message = if power_applied && fan_applied {
-                let p = p_res.as_ref().unwrap();
-                if p.status == crate::service::types::PowerProfileStatus::ProfileUnverified {
-                    format!(
-                        "Applied combined preset '{normalized}' (power accepted unverified, fan confirmed by firmware read-back)"
-                    )
-                } else {
-                    format!(
-                        "Applied combined preset '{normalized}' — confirmed by firmware read-back"
-                    )
+            let message = match (&p_res, &f_res) {
+                (Ok(p), Ok(_)) => {
+                    if p.status == crate::service::types::PowerProfileStatus::ProfileUnverified {
+                        format!(
+                            "Applied combined preset '{normalized}' (power accepted unverified, fan confirmed by firmware read-back)"
+                        )
+                    } else {
+                        format!(
+                            "Applied combined preset '{normalized}' — confirmed by firmware read-back"
+                        )
+                    }
                 }
-            } else if power_applied {
-                format!(
-                    "Power profile applied but fan write failed: {}",
-                    f_res.as_ref().unwrap_err()
-                )
-            } else if fan_applied {
-                format!(
-                    "Fan mode applied but power write failed: {}",
-                    p_res.as_ref().unwrap_err()
-                )
-            } else {
-                format!(
-                    "Preset '{}' failed: power='{}'; fan='{}'",
-                    normalized,
-                    p_res.as_ref().unwrap_err(),
-                    f_res.as_ref().unwrap_err()
-                )
+                (Ok(_), Err(f_err)) => {
+                    format!("Power profile applied but fan write failed: {f_err}")
+                }
+                (Err(p_err), Ok(_)) => {
+                    format!("Fan mode applied but power write failed: {p_err}")
+                }
+                (Err(p_err), Err(f_err)) => {
+                    format!("Preset '{normalized}' failed: power='{p_err}'; fan='{f_err}'")
+                }
             };
 
             HardwareResponse::PresetApplied(PresetResult {
@@ -246,6 +239,7 @@ pub fn run_pipe_server_with_ready(
         impl Drop for HandleGuard {
             fn drop(&mut self) {
                 if !self.0.is_null() {
+                    // SAFETY: `self.0` is an owned Win32 HANDLE that has not been closed yet.
                     unsafe {
                         CloseHandle(self.0);
                     }
@@ -308,10 +302,12 @@ pub fn run_pipe_server_with_ready(
         };
 
         let pipe = HandleGuard(create_server_pipe(true)? as HANDLE);
+        // SAFETY: Null attributes and null name create a local unnamed manual-reset Win32 event.
         let io_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if io_event.is_null() {
             return Err(HardwareControlError::IoError(format!(
                 "CreateEventW failed with Win32 error {}",
+                // SAFETY: `GetLastError` reads thread-local Win32 error state.
                 unsafe { GetLastError() }
             )));
         }
@@ -322,6 +318,7 @@ pub fn run_pipe_server_with_ready(
         }
 
         while !stop_signal.load(Ordering::Relaxed) {
+            // SAFETY: `pipe.0` is a valid overlapped named pipe and `io_event.0` is a valid event.
             if !unsafe { connect_client_or_stop(pipe.0, io_event.0, &stop_signal) } {
                 if stop_signal.load(Ordering::Relaxed) {
                     break;
@@ -330,6 +327,7 @@ pub fn run_pipe_server_with_ready(
             }
 
             if stop_signal.load(Ordering::Relaxed) {
+                // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 break;
             }
@@ -337,19 +335,23 @@ pub fn run_pipe_server_with_ready(
             // Verify caller session to prevent cross-session / RDP tampering.
             if let Err(e) = verify_client_session(pipe.0) {
                 tracing::warn!("Rejecting unauthorized client connection: {e}");
+                // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
             }
 
             // Read 4-byte length prefix with 2000ms bounded I/O.
             let mut len_buf = [0u8; 4];
-            let Ok((bytes_read, _more)) =
-                (unsafe { read_overlapped_chunk(pipe.0, io_event.0, &mut len_buf, 2000) })
-            else {
+            // SAFETY: `pipe.0`, `io_event.0`, and mutable slice `len_buf` are valid for the call.
+            let header_res =
+                unsafe { read_overlapped_chunk(pipe.0, io_event.0, &mut len_buf, 2000) };
+            let Ok((bytes_read, _more)) = header_res else {
+                // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
             };
             if bytes_read != 4 {
+                // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
             }
@@ -360,6 +362,7 @@ pub fn run_pipe_server_with_ready(
                     payload_len,
                     "Client frame exceeds MAX_PAYLOAD_SIZE, dropping"
                 );
+                // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
             }
@@ -371,6 +374,7 @@ pub fn run_pipe_server_with_ready(
 
             while total_read < payload_len {
                 let to_read = (payload_len - total_read).min(PIPE_BUFFER_SIZE as usize);
+                // SAFETY: `pipe.0`, `io_event.0`, and bounded subslice of `payload` are valid.
                 match unsafe {
                     read_overlapped_chunk(
                         pipe.0,
@@ -394,6 +398,7 @@ pub fn run_pipe_server_with_ready(
             }
 
             if read_failed || total_read != payload_len {
+                // SAFETY: `pipe.0` is a valid server pipe instance.
                 unsafe { DisconnectNamedPipe(pipe.0) };
                 continue;
             }
@@ -407,6 +412,7 @@ pub fn run_pipe_server_with_ready(
                 Ok(r) => r,
                 Err(e) => {
                     tracing::error!("Failed to decode client request frame: {e}");
+                    // SAFETY: `pipe.0` is a valid server pipe instance.
                     unsafe { DisconnectNamedPipe(pipe.0) };
                     continue;
                 }
@@ -417,13 +423,16 @@ pub fn run_pipe_server_with_ready(
 
             // Encode and transmit response.
             if let Ok(resp_bytes) = encode_frame(&response)
+                // SAFETY: `pipe.0`, `io_event.0`, and `resp_bytes` remain valid until the call returns.
                 && unsafe { write_overlapped_all(pipe.0, io_event.0, &resp_bytes, 2000) }.is_ok()
             {
+                // SAFETY: `pipe.0` is a connected named pipe handle.
                 unsafe {
                     FlushFileBuffers(pipe.0);
                 }
             }
 
+            // SAFETY: `pipe.0` is a valid server pipe instance.
             unsafe { DisconnectNamedPipe(pipe.0) };
         }
 
@@ -469,6 +478,8 @@ pub fn run_pipe_server_with_ready(
 }
 
 #[cfg(windows)]
+// SAFETY: Caller guarantees `pipe` is a valid `FILE_FLAG_OVERLAPPED` server named pipe
+// handle and `event` is a valid manual-reset Win32 event handle.
 unsafe fn connect_client_or_stop(
     pipe: windows_sys::Win32::Foundation::HANDLE,
     event: windows_sys::Win32::Foundation::HANDLE,
@@ -482,6 +493,7 @@ unsafe fn connect_client_or_stop(
     use windows_sys::Win32::System::Pipes::ConnectNamedPipe;
     use windows_sys::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
 
+    // SAFETY: Caller guarantees `pipe` and `event` are valid Win32 handles; `ov` lives for the call.
     unsafe {
         ResetEvent(event);
         let mut ov: OVERLAPPED = std::mem::zeroed();
@@ -526,6 +538,8 @@ unsafe fn connect_client_or_stop(
 }
 
 #[cfg(windows)]
+// SAFETY: Caller guarantees `pipe` is a valid `FILE_FLAG_OVERLAPPED` named pipe handle
+// and `event` is a valid manual-reset Win32 event handle.
 unsafe fn read_overlapped_chunk(
     pipe: windows_sys::Win32::Foundation::HANDLE,
     event: windows_sys::Win32::Foundation::HANDLE,
@@ -539,6 +553,7 @@ unsafe fn read_overlapped_chunk(
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
 
+    // SAFETY: `ov` and `buf` remain alive across any overlapped wait or cancellation before returning.
     unsafe {
         ResetEvent(event);
         let mut ov: OVERLAPPED = std::mem::zeroed();
@@ -582,6 +597,8 @@ unsafe fn read_overlapped_chunk(
 }
 
 #[cfg(windows)]
+// SAFETY: Caller guarantees `pipe` is a valid `FILE_FLAG_OVERLAPPED` named pipe handle
+// and `event` is a valid manual-reset Win32 event handle.
 unsafe fn write_overlapped_all(
     pipe: windows_sys::Win32::Foundation::HANDLE,
     event: windows_sys::Win32::Foundation::HANDLE,
@@ -593,6 +610,7 @@ unsafe fn write_overlapped_all(
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
 
+    // SAFETY: `ov` and `buf` remain alive across any overlapped wait or cancellation before returning.
     unsafe {
         ResetEvent(event);
         let mut ov: OVERLAPPED = std::mem::zeroed();
