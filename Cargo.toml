@@ -1,6 +1,6 @@
 [package]
 name = "zenomen"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2024"
 authors = ["Omprakash <p06>"]
 license = "GPL-3.0-only"
@@ -11,7 +11,7 @@ repository = "https://github.com/Omprakash-p06/zenomen"
 # The GUI is built by default; `--no-default-features` exists so the privileged
 # daemon can be built without compiling or linking Slint at all.
 default = ["ui"]
-ui = ["dep:slint"]
+ui = ["dep:slint", "dep:ring", "dep:tempfile"]
 
 [dependencies]
 # Slint GUI toolkit — pinned to 1.17. Deliberately excludes the Qt and Skia
@@ -40,6 +40,8 @@ ureq = "2.12"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+ring = { version = "0.17", optional = true }
+tempfile = { version = "3", optional = true }
 zbus = { version = "5", features = ["blocking"] }
 # Bounds the Polkit `CheckAuthorization` wait so a missing authentication agent
 # cannot leave the privileged method blocked forever.

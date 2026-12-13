@@ -137,27 +137,54 @@ impl TrayDbusMenu {
         "normal".to_string()
     }
 
-    /// Return menu structure.
+    /// Return a menu subtree, honoring the host's property and depth filters.
     pub fn get_layout(
         &self,
-        _parent_id: i32,
-        _recursion_depth: i32,
-        _property_names: Vec<String>,
+        parent_id: i32,
+        recursion_depth: i32,
+        property_names: Vec<String>,
     ) -> zbus::fdo::Result<DbusMenuLayout<'_>> {
-        let mut root_props = HashMap::new();
-        root_props.insert("children-display".to_string(), Value::from("submenu"));
+        let properties = menu_properties(parent_id, &property_names)
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs("Unknown menu item".into()))?;
+        let children = if parent_id == 0 && recursion_depth != 0 {
+            [1, 2]
+                .into_iter()
+                .filter_map(|id| {
+                    let properties = menu_properties(id, &property_names)?;
+                    Some(Value::from((id, properties, Vec::<Value<'_>>::new())))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok((1, (parent_id, properties, children)))
+    }
 
-        let mut item1_props = HashMap::new();
-        item1_props.insert("label".to_string(), Value::from("Open ZenOmen"));
+    /// DBusMenu hosts can fetch item properties in a separate request.
+    pub fn get_group_properties(
+        &self,
+        ids: Vec<i32>,
+        property_names: Vec<String>,
+    ) -> Vec<(i32, HashMap<String, Value<'_>>)> {
+        let ids = if ids.is_empty() { vec![0, 1, 2] } else { ids };
+        ids.into_iter()
+            .filter_map(|id| Some((id, menu_properties(id, &property_names)?)))
+            .collect()
+    }
 
-        let mut item2_props = HashMap::new();
-        item2_props.insert("label".to_string(), Value::from("Quit ZenOmen"));
+    pub fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<Value<'_>> {
+        menu_properties(id, &[])
+            .and_then(|mut properties| properties.remove(&name))
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs("Unknown menu property".into()))
+    }
 
-        let item1 = Value::from((1i32, item1_props, Vec::<Value<'_>>::new()));
-        let item2 = Value::from((2i32, item2_props, Vec::<Value<'_>>::new()));
-
-        let children = vec![item1, item2];
-        Ok((1, (0, root_props, children)))
+    pub fn event_group(&self, events: Vec<(i32, String, Value<'_>, u32)>) -> Vec<i32> {
+        events
+            .into_iter()
+            .filter_map(|(id, event, data, time)| {
+                self.event(id, event, data, time).err().map(|_| id)
+            })
+            .collect()
     }
 
     /// Trigger menu event on item click.
@@ -192,11 +219,43 @@ impl TrayDbusMenu {
     }
 }
 
+fn menu_properties(id: i32, requested: &[String]) -> Option<HashMap<String, Value<'static>>> {
+    let properties = match id {
+        0 => [("children-display", Value::from("submenu"))]
+            .into_iter()
+            .collect(),
+        1 | 2 => [
+            (
+                "label",
+                Value::from(if id == 1 {
+                    "Open ZenOmen"
+                } else {
+                    "Quit ZenOmen"
+                }),
+            ),
+            ("visible", Value::from(true)),
+            ("enabled", Value::from(true)),
+        ]
+        .into_iter()
+        .collect::<Vec<_>>(),
+        _ => return None,
+    };
+    Some(
+        properties
+            .into_iter()
+            .filter_map(|(key, value)| {
+                (requested.is_empty() || requested.iter().any(|name| name == key))
+                    .then(|| (key.to_string(), value))
+            })
+            .collect(),
+    )
+}
+
 /// Register the StatusNotifierItem and DBusMenu on the session bus.
 pub fn register_tray(
     conn: &Connection,
     action_sender: SyncSender<DesktopAction>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let sni = StatusNotifierItem::new(action_sender.clone());
     let menu = TrayDbusMenu::new(action_sender);
 
@@ -217,14 +276,22 @@ pub fn register_tray(
         &(SNI_OBJECT_PATH,),
     ) {
         Ok(_) => {
-            tracing::info!("StatusNotifierItem successfully registered with desktop watcher");
+            let watcher = zbus::blocking::Proxy::new(
+                conn,
+                "org.kde.StatusNotifierWatcher",
+                "/StatusNotifierWatcher",
+                "org.kde.StatusNotifierWatcher",
+            )
+            .map_err(|error| error.to_string())?;
+            watcher
+                .get_property("IsStatusNotifierHostRegistered")
+                .map_err(|error| error.to_string())
         }
         Err(e) => {
             // Stock GNOME without AppIndicator extension does not run a StatusNotifierWatcher.
             // Per SYS-10, the app continues without errors; D-Bus single instance provides fallback.
             tracing::info!(reason = %e, "StatusNotifierWatcher not present; tray icon optional");
+            Ok(false)
         }
     }
-
-    Ok(())
 }

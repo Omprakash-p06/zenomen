@@ -15,14 +15,12 @@ use crate::service::types::{FanMode, HardwareControlError, PowerProfileStatus, P
 /// action recovered it — re-applying the active ACPI thermal profile, sweeping
 /// `cool`/`quiet`/`balanced`/`performance`, retrying `max -> auto`, and
 /// reloading `hp_wmi` all left the fans stopped. Only `pwm1_enable=0` (Max Fan)
-/// spins them again, and only a reboot restores automatic control.
+/// spins them again. Reboot is the documented recovery. One later field
+/// observation suggests that suspend/resume may also help.
 ///
-/// Linux userspace cannot send WMI opcodes, so the validated Windows restore
-/// (`0x27=0 -> 0x10=120 -> 0x1A`) is unreachable here. Writing the auto mode
-/// therefore latches this EC off, so the backend refuses to perform it.
-///
-/// Mirrors `victus_s::EC_THERMAL_PROFILE_BOARDS` on the Windows path.
+/// Stock Linux drivers cannot perform the board-specific restore.
 const EC_AUTO_LATCH_BOARDS: &[&str] = &["8A3D"];
+const VICTUS_AUTO_EXPERIMENT_DRIVER: &str = "zenomen-8a3d-auto-v1";
 
 /// CPU package temperature at or above which stopped fans mean a latched curve
 /// rather than idle parking.
@@ -218,6 +216,16 @@ impl HardwareBackend {
             .is_some_and(|board| EC_AUTO_LATCH_BOARDS.contains(&board.as_str()))
     }
 
+    /// Identify the driver from the failed live trial for recovery guidance.
+    /// This marker does not establish that automatic cooling works.
+    fn has_victus_auto_experiment(&self, fan_control: &Path) -> bool {
+        fan_control.starts_with(self.resolve_path("sys/devices/platform/hp-wmi/hwmon"))
+            && fs::read_to_string(self.resolve_path("sys/class/dmi/id/bios_version"))
+                .is_ok_and(|bios| bios.trim() == "F.22")
+            && fs::read_to_string(self.resolve_path("sys/module/hp_wmi/version"))
+                .is_ok_and(|version| version.trim() == VICTUS_AUTO_EXPERIMENT_DRIVER)
+    }
+
     /// `true` when a tachometer interface exists and every fan reports 0 RPM.
     fn fans_report_stopped(&self) -> bool {
         let rpms = self.get_fan_rpms();
@@ -270,7 +278,8 @@ impl HardwareBackend {
             if target_mode == FanMode::Auto && self.auto_curve_stalled() {
                 return Err(HardwareControlError::AutoRestoreUnavailable(
                     "automatic fan control is selected but the EC curve is off \
-                     while the CPU is hot. Reboot to restore it"
+                     while the CPU is hot. Use Max Fan to restore airflow, then reboot \
+                     to restore automatic control"
                         .to_string(),
                 ));
             }
@@ -283,10 +292,19 @@ impl HardwareBackend {
         // 0 RPM until the next reboot.
         if target_mode == FanMode::Auto && self.ec_auto_write_latches() {
             tracing::warn!("refusing pwm1_enable=2: it latches this board's EC fan curve off");
+            if self.has_victus_auto_experiment(&path) {
+                return Err(HardwareControlError::AutoRestoreUnavailable(
+                    "the experimental Linux driver reported Auto in hardware testing, but \
+                     neither fan restarted under thermal load. Cooling stays at the current \
+                     setting. Reboot to restore automatic fan control"
+                        .to_string(),
+                ));
+            }
             return Err(HardwareControlError::AutoRestoreUnavailable(
                 "this board's EC stays off after the kernel writes the automatic \
-                 fan mode, and nothing in userspace restarts it. Cooling stays at \
-                 maximum; reboot to return to automatic fan control"
+                 fan mode. The current fan setting is preserved. Reboot to restore \
+                 automatic fan control. Sleep and resume helped once on this board \
+                 but has not been verified as a reliable recovery"
                     .to_string(),
             ));
         }

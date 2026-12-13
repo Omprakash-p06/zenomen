@@ -104,10 +104,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     let single_instance = ensure_single_instance(action_sender.clone());
     #[cfg(target_os = "linux")]
-    let _session_conn = match single_instance {
+    let (_session_conn, tray_available) = match single_instance {
         SingleInstanceResult::Primary(conn) => {
-            let _ = register_tray(&conn, action_sender.clone());
-            Some(conn)
+            let available = register_tray(&conn, action_sender.clone()).unwrap_or_else(|err| {
+                tracing::warn!(%err, "system tray unavailable");
+                false
+            });
+            (Some(conn), available)
         }
         SingleInstanceResult::AlreadyRunning => {
             // Secondary instance triggered PresentWindow on primary and exits immediately
@@ -115,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         SingleInstanceResult::Disabled(e) => {
             tracing::warn!(error = %e, "running in standalone mode without session D-Bus");
-            None
+            (None, false)
         }
     };
 
@@ -144,6 +147,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+    #[cfg(target_os = "windows")]
+    let tray_available = _tray_handle.is_some();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let tray_available = false;
     drop(action_sender);
 
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting ZenOmen");
@@ -169,6 +176,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let restart = {
+        // Resolve before the package manager replaces the running executable.
+        let path = zenomen::update::restart_path();
+        ui.set_can_install_update(zenomen::update::supports_install());
+        let requested = std::rc::Rc::new(std::cell::Cell::new(false));
+        let request = requested.clone();
+        let weak = ui.as_weak();
+        ui.on_restart_after_update(move || {
+            if weak
+                .upgrade()
+                .is_some_and(|window| window.get_update_installed())
+            {
+                request.set(true);
+                if let Err(error) = slint::quit_event_loop() {
+                    tracing::error!(%error, "could not stop ZenOmen for restart");
+                }
+            }
+        });
+        (path, requested)
+    };
+
     let (app, commands) = ZenOmenApp::new(&ui);
     let command_sender = app.command_sender();
     app.install_callbacks();
@@ -178,7 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     close_to_tray_flag.store(config.general.close_to_tray, Ordering::Relaxed);
     let close_commands = command_sender.clone();
     ui.window().on_close_requested(move || {
-        if close_to_tray_flag.load(Ordering::Relaxed) {
+        if tray_available && close_to_tray_flag.load(Ordering::Relaxed) {
             tracing::info!("window close requested; minimizing to tray");
             let _ = close_commands.try_send(zenomen::core::AppCommand::SetUiVisible(false));
             log_benchmark("tray-minimized");
@@ -336,7 +365,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 5. Run event loop (start minimized or visible)
-    if start_minimized {
+    if start_minimized && tray_available {
         tracing::info!("starting minimized in system tray");
         let _ = command_sender.try_send(zenomen::core::AppCommand::SetUiVisible(false));
         log_benchmark("tray-minimized");
@@ -347,7 +376,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Clean teardown: explicit shutdown signal, then drop senders in dependency order (CR-01)
-    let _ = command_sender.try_send(zenomen::core::AppCommand::Shutdown);
+    if let Err(err) = command_sender.send(zenomen::core::AppCommand::Shutdown) {
+        tracing::debug!(%err, "monitoring worker already stopped");
+    }
     drop(command_sender);
     drop(ui);
     drop(app);
@@ -361,6 +392,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         drop(_instance_guard);
     }
     let _ = desktop_action_thread.join();
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if restart.1.get()
+        && let Some(path) = restart.0
+    {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new(path);
+        if let Some(appdir) = std::env::var_os("APPDIR") {
+            for key in ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"] {
+                if let Some(value) = std::env::var_os(key) {
+                    let paths =
+                        std::env::split_paths(&value).filter(|path| !path.starts_with(&appdir));
+                    command.env(key, std::env::join_paths(paths)?);
+                }
+            }
+            for key in ["APPDIR", "APPIMAGE", "OWD", "ARGV0"] {
+                command.env_remove(key);
+            }
+        }
+        return Err(command.exec().into());
+    }
 
     tracing::info!("ZenOmen shut down cleanly");
     Ok(())

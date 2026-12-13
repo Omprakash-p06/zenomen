@@ -122,6 +122,12 @@ impl ZenOmenApp {
             });
         }
 
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if let Some(ui) = self.ui.upgrade() {
+            let commands = self.commands.clone();
+            ui.on_install_update(move || send_command(&commands, AppCommand::InstallUpdate));
+        }
+
         let ui = self.ui.clone();
         let commands = self.commands.clone();
         if let Some(ui) = ui.upgrade() {
@@ -550,6 +556,14 @@ fn apply_to_ui(ui: &AppWindow, state: &AppState, event: &AppEvent) {
 
     ui.set_update_status(state.update_status.message().into());
     ui.set_update_available(state.update_status.is_available());
+    ui.set_update_busy(matches!(
+        state.update_status,
+        crate::update::UpdateStatus::Checking | crate::update::UpdateStatus::Installing
+    ));
+    ui.set_update_installed(matches!(
+        state.update_status,
+        crate::update::UpdateStatus::Installed
+    ));
 
     ui.set_rgb_variant(state.rgb_variant.map(|v| v.name()).unwrap_or("None").into());
     if let Some(profile) = &state.active_rgb_profile {

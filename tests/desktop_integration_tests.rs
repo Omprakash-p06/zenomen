@@ -121,7 +121,7 @@ fn test_single_instance_application_service_dispatch() {
 #[cfg(target_os = "linux")]
 fn test_status_notifier_item_properties_and_events() {
     let (action_tx, action_rx) = mpsc::sync_channel(5);
-    let sni = StatusNotifierItem::new(action_tx.clone());
+    let sni = StatusNotifierItem::new(action_tx);
 
     // Properties check
     assert_eq!(sni.category(), "ApplicationStatus");
@@ -159,6 +159,17 @@ fn test_tray_dbusmenu_layout_and_events() {
     assert_eq!(revision, 1);
     assert_eq!(layout.0, 0); // Root ID
     assert_eq!(layout.2.len(), 2); // 2 children: Open and Quit
+
+    let properties = menu.get_group_properties(vec![2], vec!["label".into()]);
+    assert_eq!(
+        properties,
+        vec![(
+            2,
+            [("label".to_string(), Value::from("Quit ZenOmen"))].into()
+        )]
+    );
+    assert_eq!(menu.get_layout(2, 0, vec![]).unwrap().1.0, 2);
+    assert!(menu.get_layout(0, 0, vec![]).unwrap().1.2.is_empty());
 
     // Click Open (id 1)
     assert!(

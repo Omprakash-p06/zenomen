@@ -153,3 +153,8 @@ ZenOmen adheres to the XDG Base Directory specification and does not use hardcod
   sudo systemctl restart zenomen-hw.service
   systemctl status zenomen-hw.service
   ```
+
+
+## Update from Settings
+
+Open **Settings**, select **Check for updates**, then choose **Download and install** when available. A Debian installation needs PackageKit and may prompt for administrator authorization. An AppImage needs a writable directory. Select **Restart ZenOmen** when Settings reports that the update was installed. If your package manager refuses the install or the button is unavailable, use **Open release page** to update manually.

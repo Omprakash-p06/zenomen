@@ -167,6 +167,34 @@ Do not claim CI or Windows tests passed on a Linux host unless observed in actua
 
 ---
 
+### 6.4 Rust audit and verification with `$ohmyrust`
+
+Use the installed `$ohmyrust` skill for Rust changes. Prefer its MCP tools when connected. The CLI equivalents below run from the repository root. Review automatic changes and keep fixes within the task's scope.
+
+```bash
+ohmyrust doctor --cwd . --json
+ohmyrust audit --cwd . --changed --json
+ohmyrust audit --cwd . --json
+ohmyrust fix --cwd . --json
+df -h
+ohmyrust fix --cwd . --apply --json
+df -h
+du -sh target dist 2>/dev/null || true
+ohmyrust deps --cwd . --json
+# The gate can compile and test. On Linux use Xvfb for the Slint tests.
+df -h
+xvfb-run -a ohmyrust gate --cwd . --strict --receipt --json
+# On Windows: ohmyrust gate --cwd . --strict --receipt --json
+df -h
+ohmyrust inspect --json
+```
+
+For a specific audit finding, use `ohmyrust investigate --cwd . --rule RULE --json`, then `ohmyrust prescribe --cwd . --case CASE --json`. For disk pressure, inspect `ohmyrust clean --cwd . --json` before applying cleanup. Report failed, skipped, or degraded checks. The repository's Linux and Windows CI requirements still apply.
+
+When GPUI migration work starts, read [`gpui-taste`](.agents/skills/gpui-taste/SKILL.md) before editing a GPUI view, theme, layout, or interaction.
+
+---
+
 ## 7. Graphicle Comprehensive Command & Feature Reference
 
 ### 7.1 Top-Level CLI & Sync

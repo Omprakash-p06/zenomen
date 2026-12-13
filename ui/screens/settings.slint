@@ -3,6 +3,7 @@
 // Configurable telemetry history window (MON-11), polling rates (SYS-09),
 // desktop integration toggles (SYS-02, SYS-03, SYS-04), corruption notices (SYS-07),
 // and application info.
+import { Button } from "std-widgets.slint";
 import { ThemeColors } from "../theme/colors.slint";
 import { ThemeTypography } from "../theme/typography.slint";
 import { ThemeMetrics } from "../theme/metrics.slint";
@@ -51,6 +52,9 @@ export component Settings inherits Rectangle {
     in property <string> update-status: "Not checked yet";
     /// True only when GitHub confirmed a newer release.
     in property <bool> update-available: false;
+    in property <bool> update-busy: false;
+    in property <bool> update-installed: false;
+    in property <bool> can-install-update: false;
     in property <string> theme-name: "Dark";
     in-out property <int> history-window: 120;
     in-out property <int> polling-interval-ms: 1000;
@@ -66,6 +70,8 @@ export component Settings inherits Rectangle {
     callback autostart-toggled(bool);
     callback open-releases-page();
     callback check-for-updates();
+    callback install-update();
+    callback restart-after-update();
 
     background: transparent;
 
@@ -555,35 +561,24 @@ export component Settings inherits Rectangle {
                     spacing: ThemeMetrics.md;
                     alignment: start;
 
-                    Rectangle {
-                        width: 160px;
-                        height: 32px;
-                        background: ThemeColors.slate;
-                        border-width: ThemeMetrics.stroke-hairline;
-                        border-color: ThemeColors.gold;
-                        border-radius: 4px;
-
-                        Text {
-                            text: root.update-available ? "Open release page" : "Check for updates";
-                            color: ThemeColors.gold;
-                            font-family: ThemeTypography.font-prose;
-                            font-size: ThemeTypography.label;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                if root.update-available {
-                                    root.open-releases-page();
-                                } else {
-                                    root.check-for-updates();
-                                }
-                            }
-                        }
+                    if !root.update-installed : Button {
+                        text: "Check for updates";
+                        enabled: !root.update-busy;
+                        clicked => { root.check-for-updates(); }
                     }
-
+                    if root.update-available && root.can-install-update : Button {
+                        text: "Download and install";
+                        enabled: !root.update-busy;
+                        clicked => { root.install-update(); }
+                    }
+                    if root.update-available : Button {
+                        text: "Open release page";
+                        clicked => { root.open-releases-page(); }
+                    }
+                    if root.update-installed : Button {
+                        text: "Restart ZenOmen";
+                        clicked => { root.restart-after-update(); }
+                    }
                     Text {
                         text: root.update-status;
                         color: root.update-available ? ThemeColors.gold : ThemeColors.text-secondary;

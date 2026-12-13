@@ -120,3 +120,56 @@ fn test_client_handles_offline_daemon_gracefully() {
     #[cfg(not(target_os = "windows"))]
     assert!(err.contains("sudo systemctl start zenomen-hw"));
 }
+
+#[test]
+fn test_unverified_victus_driver_never_unlocks_auto() {
+    use std::{fs, path::PathBuf};
+    use zenomen::service::{
+        HardwareBackend,
+        types::{FanMode, HardwareControlError},
+    };
+
+    struct MockRoot(PathBuf);
+    impl Drop for MockRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = MockRoot(
+        std::env::temp_dir().join(format!("zenomen-victus-auto-driver-{}", std::process::id())),
+    );
+    let dmi = root.0.join("sys/class/dmi/id");
+    let driver = root.0.join("sys/module/hp_wmi");
+    let hwmon = root.0.join("sys/devices/platform/hp-wmi/hwmon/hwmon5");
+    for directory in [&dmi, &driver, &hwmon] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    fs::write(dmi.join("board_name"), "8A3D\n").unwrap();
+    let bios = dmi.join("bios_version");
+    fs::write(hwmon.join("pwm1"), "100\n").unwrap();
+    fs::write(hwmon.join("fan1_target"), "3000\n").unwrap();
+    fs::write(hwmon.join("pwm1_enable"), "0\n").unwrap();
+    let backend = HardwareBackend::new(&root.0);
+
+    for (firmware, marker) in [
+        ("F.22", None),
+        ("F.22", Some("unknown")),
+        ("F.23", Some("zenomen-8a3d-auto-v1")),
+        ("F.22", Some("zenomen-8a3d-auto-v1")),
+    ] {
+        fs::write(&bios, firmware).unwrap();
+        if let Some(marker) = marker {
+            fs::write(driver.join("version"), marker).unwrap();
+        }
+        let error = backend.set_fan_mode("auto").unwrap_err();
+        assert!(matches!(
+            error,
+            HardwareControlError::AutoRestoreUnavailable(_)
+        ));
+        if firmware == "F.22" && marker == Some("zenomen-8a3d-auto-v1") {
+            assert!(error.to_string().contains("neither fan restarted"));
+        }
+        assert_eq!(backend.get_fan_mode().unwrap(), FanMode::Max);
+    }
+}

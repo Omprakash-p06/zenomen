@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- Linux Settings can download and verify an official x86-64 update, install it through PackageKit or replace a writable AppImage, and restart ZenOmen when the installation succeeds.
+- Experimental Linux DKMS trials (`v1` and `v2`, omitting `0x10` / `EC0.OMCC = 1`) on HP Victus 8A3D/F.22: both fans still remained at `0 RPM` under load (`67.4 °C` / `72.5 °C`), so ZenOmen keeps the Auto-write guard active on unpatched stock kernels.
+
+### Fixed
+- Linux tray hosts can look up the `Open` and `Quit` DBusMenu items and dispatch `Quit`; when no tray host is available, closing the window exits cleanly.
+
 ## [1.0.3] - 2026-12-13
 
 ### Added
@@ -28,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Release publishing is now idempotent: [`.github/workflows/release.yml`](.github/workflows/release.yml) generates the notes once into `release-notes.md` and publishes that `body_path`, instead of `generate_release_notes` appending a duplicate "What's Changed" block on every re-run.
 
 ### Fixed
+- Complete the Linux tray menu queries used by desktop panels and quit on window close when a tray host is unavailable.
 - Standalone `SetFanMode("auto")` requests on HP Victus `8A3D` in [`src/service/windows/server.rs`](src/service/windows/server.rs) now use the validated `SafeFallback(Balanced)` EC thermal-profile restoration sequence (`0x27=0` -> `0x10=120` -> `0x1A [0xFF, 0x00]`) instead of refusing standalone **Auto** in the Cooling tab, and [`docs/hardware/LINUX_VICTUS_8A3D.md`](docs/hardware/LINUX_VICTUS_8A3D.md) documents the Windows vs. Linux `Auto` restoration boundary.
 - Windows overlapped named-pipe reads in [`src/service/windows/server.rs`](src/service/windows/server.rs) (`read_overlapped_chunk`) now call `GetOverlappedResult` when `ReadFile` returns `ERROR_MORE_DATA`, retrieving the actual transferred byte count instead of leaving `bytes_read` at `0` and disconnecting the client (`os error 233`).
 - Windows GUI (`zenomen.exe`) now uses `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]` in [`src/main.rs`](src/main.rs) so launching ZenOmen from Start Menu, Desktop, or the installer no longer spawns a background terminal window.
@@ -35,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Windows service installation/upgrades ([`src/service/windows/lifecycle.rs`](src/service/windows/lifecycle.rs), [`packaging/windows/inno/ZenOmen.iss`](packaging/windows/inno/ZenOmen.iss), [`packaging/windows/wix/ZenOmen.wxs`](packaging/windows/wix/ZenOmen.wxs)): `register_service()` now quotes `BINARY_PATH_NAME`, updates existing SCM service configuration via `ChangeServiceConfigW` on upgrades instead of failing with `ERROR_SERVICE_EXISTS`, and immediately starts `ZenOmenHardwareService` (`StartServiceW` -> wait for `SERVICE_RUNNING`) so `\\.\pipe\ZenOmen.Hardware.v1` works right after installation without manual service startup. Inno Setup also stops any running service in `PrepareToInstall` before replacing files, and `uninstall_service()` stops the service cleanly before `DeleteService`.
 - Windows named pipe server ([`src/service/windows/pipe.rs`](src/service/windows/pipe.rs), [`src/service/windows/server.rs`](src/service/windows/server.rs)) now uses `FILE_FLAG_OVERLAPPED` with event-backed `ConnectNamedPipe`/`ReadFile`/`WriteFile` so SCM stop/shutdown wakes the accept loop cleanly within 200 ms instead of blocking indefinitely on `ConnectNamedPipe`.
 - Corrected the Linux auto-fan validation guidance to match the current guard and on-request stall check; it no longer describes the superseded profile re-arm behavior as active.
-- Linux auto-fan restoration no longer writes `pwm1_enable=2` on board `8A3D`. On Ubuntu kernel `7.0.0-44` that write reads back as `auto` while the EC curve stays off: the tachometers fall to 0 RPM within ~6 s and still read 0 RPM at 76 °C, 85 °C, 89 °C and 92 °C. Re-applying the active ACPI thermal profile, `0 -> 2`, `1 -> 2`, `max -> profile -> auto`, sweeping `cool`/`quiet`/`balanced`/`performance`, and reloading `hp_wmi` (including a write afterwards) all failed to restart the fans. Only `pwm1_enable=0` (Max Fan) spins them again, and only a reboot restores automatic control. `zenomen-hw` now refuses the destructive write with `AutoRestoreUnavailable` ("cooling stays at maximum; reboot to return to automatic fan control") and reports an already-latched curve (auto byte, 0 RPM, CPU ≥ 70 °C) instead of claiming healthy automatic control. The real cure belongs in the kernel driver's `8A3D` fan and thermal-profile tables — see [`docs/hardware/AUTO_FAN_VALIDATION.md`](docs/hardware/AUTO_FAN_VALIDATION.md) §4.4. This supersedes the earlier re-arm and tachometer-verification change, whose "stall did not reproduce" result was a coast-down measurement artifact.
+- Linux auto-fan restoration no longer writes `pwm1_enable=2` on board `8A3D`. On Ubuntu kernel `7.0.0-44` that write reads back as `auto` while the EC curve stays off: the tachometers fall to 0 RPM within ~6 s and still read 0 RPM at 76 °C, 85 °C, 89 °C and 92 °C. Re-applying the active ACPI thermal profile, `0 -> 2`, `1 -> 2`, `max -> profile -> auto`, sweeping `cool`/`quiet`/`balanced`/`performance`, and reloading `hp_wmi` (including a write afterwards) all failed to restart the fans. Max Fan restored airflow in the test, and reboot restored automatic control. A later sleep/resume coincided with Auto returning, but repeatability is unknown. `zenomen-hw` now refuses the destructive write with `AutoRestoreUnavailable` (with recovery guidance that preserves the current fan setting) and reports an already-latched curve (auto byte, 0 RPM, CPU ≥ 70 °C) instead of claiming healthy automatic control. The real cure belongs in the kernel driver's `8A3D` fan and thermal-profile tables — see [`docs/hardware/AUTO_FAN_VALIDATION.md`](docs/hardware/AUTO_FAN_VALIDATION.md) §4.4. This supersedes the earlier re-arm and tachometer-verification change, whose "stall did not reproduce" result was a coast-down measurement artifact.
 - Polkit `CheckAuthorization` is now bounded by a 20 s timeout. Without it, a privileged fan or power call on a session whose authentication agent never answers stayed blocked forever and left the caller's D-Bus call hanging; it now returns a clear "authentication agent prompt was not answered" error.
 
 ### Security
