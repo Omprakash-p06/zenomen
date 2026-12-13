@@ -47,6 +47,9 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
 ```
 
+### 2.4 Release Signing Key Check
+Before tagging a release, verify that the Ed25519 private key secret `ZENOMEN_RELEASE_SIGNING_KEY` is set in **GitHub → Settings → Secrets and variables → Actions** and matches the public key embedded in `src/update/linux.rs`. Never commit private keys into the repository.
+
 ---
 
 ## 3. Creating and Publishing a Release
@@ -62,7 +65,7 @@ git push origin v1.0.0
 Pushing the tag triggers `.github/workflows/release.yml`:
 1. `release-linux` runs unit/integration tests with `xvfb-run`, runs `cargo packager` for Debian, and runs `packaging/linux/build-appimage.sh` for AppImage.
 2. `release-windows` runs Windows tests, installs Inno Setup, compiles `ZenOmen-Setup-x64.exe`, packages `ZenOmen-x64.msi`, and generates portable `.zip`.
-3. `publish-release` combines checksums and publishes the GitHub release.
+3. `publish-release` combines checksums into `SHA256SUMS`, signs `SHA256SUMS` into `SHA256SUMS.sig` with `secrets.ZENOMEN_RELEASE_SIGNING_KEY` (Ed25519), and publishes the GitHub release.
 
 ---
 
