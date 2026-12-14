@@ -15,7 +15,8 @@ use tempfile::NamedTempFile;
 use super::{RELEASES_API, USER_AGENT, is_newer, normalize_version};
 
 const INSTALLED_GUI: &str = "/usr/bin/zenomen";
-const PACKAGEKIT: &str = "/usr/bin/pkcon";
+const PKEXEC: &str = "/usr/bin/pkexec";
+const APT_GET: &str = "/usr/bin/apt-get";
 const MAX_ASSET_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const ED25519_SIGNATURE_BYTES: usize = 64;
@@ -45,7 +46,8 @@ impl InstallTarget {
             }
         }
         if executable == Path::new(INSTALLED_GUI)
-            && Path::new(PACKAGEKIT).is_file()
+            && Path::new(PKEXEC).is_file()
+            && Path::new(APT_GET).is_file()
             && Path::new("/usr/bin/dpkg-query").is_file()
         {
             return Some(Self::Debian);
@@ -137,21 +139,21 @@ pub fn install_latest() -> Result<(), String> {
                 .map_err(|error| io_error(error.error))?;
         }
         InstallTarget::Debian => {
-            // PackageKit makes the authorization and package trust decisions.
-            // Keep the file private to the user (and therefore readable by root).
+            // The .deb is verified against Ed25519-signed SHA256SUMS before elevation.
+            // Use pkexec so the desktop Polkit agent prompts for authorization cleanly.
             let directory = tempfile::tempdir().map_err(io_error)?;
             let path = directory.path().join(&asset.name);
             let mut file = fs::File::create(&path).map_err(io_error)?;
             download_asset(asset, &expected_sha256, &mut file)?;
             drop(file);
-            let status = Command::new(PACKAGEKIT)
-                .args(["--noninteractive", "install-local"])
-                .arg(path)
+            let status = Command::new(PKEXEC)
+                .args([APT_GET, "install", "-y"])
+                .arg(&path)
                 .status()
                 .map_err(io_error)?;
             if !status.success() {
                 return Err(format!(
-                    "PackageKit installation failed ({status}). Install from the release page if your package manager requires it."
+                    "Debian package installation failed ({status}). Install from the release page if authorization was cancelled or failed."
                 ));
             }
             let installed = Command::new("/usr/bin/dpkg-query")
@@ -160,7 +162,7 @@ pub fn install_latest() -> Result<(), String> {
                 .map_err(io_error)?;
             let expected = format!("installed {}", release.tag_name.trim_start_matches('v'));
             if !installed.status.success() || installed.stdout != expected.as_bytes() {
-                return Err("PackageKit did not report the expected ZenOmen version".into());
+                return Err("Installer did not report the expected ZenOmen version".into());
             }
         }
     }
