@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- GPUI window is now torn down (not merely hidden) on close-to-tray, releasing the renderer, GPU surfaces and glyph atlas; window bounds are restored on recreation and a hidden present-message window lets second launches recreate the window from tray residency. Tray entry also trims the process working set after a short delay (debug build measured 113.8 MB → 3.9 MB resident working set; committed private memory retained by allocator arenas is unchanged), so tray-resident ZenOmen no longer holds a full window's footprint.
+
 ## [1.2.0] - 2026-12-14
 
 ### Changed

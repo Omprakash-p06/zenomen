@@ -157,6 +157,29 @@ mod runtime {
         ]
     );
 
+    /// Shed resident pages shortly after entering tray residency.
+    ///
+    /// Window teardown releases the renderer's committed allocations, but the
+    /// process allocator retains freed heap arenas in the working set. A delayed
+    /// `EmptyWorkingSet` on a side thread drops those resident pages (they
+    /// re-fault on present); committed private memory is unchanged. Tray entry
+    /// is rare, so the short-lived thread is immaterial.
+    #[cfg(target_os = "windows")]
+    fn trim_working_set_soon() {
+        let _ = std::thread::Builder::new()
+            .name("zenomen-tray-trim".to_string())
+            .spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(750));
+                // SAFETY: the pseudo-handle targets this process;
+                // EmptyWorkingSet only discards its resident working-set pages.
+                unsafe {
+                    let _ = windows_sys::Win32::System::ProcessStatus::EmptyWorkingSet(
+                        windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                    );
+                }
+            });
+    }
+
     /// Zero-dependency async MPSC queue that wakes GPUI's foreground task with zero polling.
     struct AsyncNotifyQueue<T> {
         inner: Mutex<(VecDeque<T>, Option<Waker>, bool)>,
@@ -675,6 +698,8 @@ mod runtime {
                         *bounds_close.borrow_mut() = Some(window.window_bounds());
                         dispatch_command(close_cmd.as_ref(), AppCommand::SetUiVisible(false));
                         log_benchmark("tray-minimized");
+                        #[cfg(target_os = "windows")]
+                        trim_working_set_soon();
 
                         *slot_inner.borrow_mut() = None;
                         let _ = cx;
@@ -911,6 +936,8 @@ mod runtime {
                     tracing::info!("starting minimized in system tray");
                     dispatch_command(Some(&command_sender), AppCommand::SetUiVisible(false));
                     log_benchmark("tray-minimized");
+                    #[cfg(target_os = "windows")]
+                    trim_working_set_soon();
                 } else {
                     open_main_window(window_handles.clone(), cx);
                     cx.activate(true);
