@@ -83,14 +83,6 @@ impl RgbColor {
     pub fn to_hex_raw(&self) -> String {
         format!("{:02X}{:02X}{:02X}", self.r, self.g, self.b)
     }
-
-    /// Convert to Slint UI color representation.
-    ///
-    /// UI-only, so the privileged daemon does not have to link Slint for it.
-    #[cfg(feature = "ui")]
-    pub fn to_slint_color(&self) -> slint::Color {
-        slint::Color::from_argb_u8(255, self.r, self.g, self.b)
-    }
 }
 
 impl Serialize for RgbColor {

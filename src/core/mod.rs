@@ -1,7 +1,7 @@
 //! Core of the application: the typed messages exchanged with the UI and the
 //! state those messages produce.
 //!
-//! Nothing in this module touches hardware. `src/app.rs` owns the Slint bridge,
+//! Nothing in this module touches hardware. `src/ui/app.rs` owns the GPUI bridge,
 //! `src/hardware` owns the sensor boundary, and this module is the contract
 //! between them (FOUND-05).
 
