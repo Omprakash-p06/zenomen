@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [1.1.1] - 2026-12-14
 
+### Fixed
+- Replace `pkcon --noninteractive install-local` with `pkexec /usr/bin/apt-get install -y` in the Linux `.deb` updater (`src/update/linux.rs`) so desktop Polkit authentication prompts properly instead of failing with PackageKit exit status `7`.
+
 ### Added
 - Ed25519 cryptographic signing for consolidated `SHA256SUMS` (`SHA256SUMS.sig`) in `.github/workflows/release.yml` and embedded public-key signature verification in Linux in-app updates (`src/update/linux.rs`).
 
