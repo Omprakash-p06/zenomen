@@ -181,6 +181,14 @@ pub struct TelemetrySnapshot {
     /// Battery presence and telemetry (MON-01, MON-02).
     #[serde(default)]
     pub battery: Option<BatteryTelemetry>,
+    /// Network download throughput in bytes/sec, derived by the provider from
+    /// cumulative interface counters. `None` on the first tick (no baseline
+    /// yet), after a counter reset, or when no interface could be read.
+    #[serde(default)]
+    pub network_download_bps: Option<u64>,
+    /// Network upload throughput in bytes/sec (see `network_download_bps`).
+    #[serde(default)]
+    pub network_upload_bps: Option<u64>,
 }
 
 /// Battery telemetry and charging state (MON-01, MON-02).
@@ -205,8 +213,10 @@ impl TelemetrySnapshot {
     /// `rgb_profile` is deliberately excluded. The active lighting profile is
     /// presentation state owned by `AppState::active_rgb_profile`, not a sensor
     /// the Linux provider samples, so counting it made a healthy machine report
-    /// "11 of 12" forever. Keep this in step with the status strip if a real
-    /// sensor is added.
+    /// "11 of 12" forever. Network rates are excluded for the same practical
+    /// reason as the battery: they are derived from counter deltas and are
+    /// `None` on the first tick by construction. Keep this in step with the
+    /// status strip if a real sensor is added.
     pub const EXPECTED_SENSOR_COUNT: usize = 11;
 
     /// How many of the eleven expected sensors this sample actually carries.

@@ -1062,6 +1062,8 @@ mod tests {
                 power_profiles: vec!["quiet".into(), "balanced".into()],
                 rgb_profile: None,
                 battery: None,
+                network_download_bps: Some(5_000_000),
+                network_upload_bps: Some(700_000),
             }),
             None,
         );
