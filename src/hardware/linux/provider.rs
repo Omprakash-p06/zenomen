@@ -215,18 +215,17 @@ impl HardwareProvider for LinuxHardwareProvider {
         snapshot.battery = sample_battery_telemetry(&self.power_supply_root);
 
         // 6. Network throughput from /proc/net/dev cumulative counters
-        if let Ok(net_dev) = std::fs::read_to_string("/proc/net/dev") {
-            if let Some((rx_bytes, tx_bytes)) =
+        if let Ok(net_dev) = std::fs::read_to_string("/proc/net/dev")
+            && let Some((rx_bytes, tx_bytes)) =
                 crate::hardware::linux::network::parse_net_dev(&net_dev)
-            {
-                let mut sampler = self
-                    .network_sampler
-                    .lock()
-                    .map_err(|e| format!("network sampler lock poisoned: {e}"))?;
-                let (download_bps, upload_bps) = sampler.sample(rx_bytes, tx_bytes);
-                snapshot.network_download_bps = download_bps;
-                snapshot.network_upload_bps = upload_bps;
-            }
+        {
+            let mut sampler = self
+                .network_sampler
+                .lock()
+                .map_err(|e| format!("network sampler lock poisoned: {e}"))?;
+            let (download_bps, upload_bps) = sampler.sample(rx_bytes, tx_bytes);
+            snapshot.network_download_bps = download_bps;
+            snapshot.network_upload_bps = upload_bps;
         }
 
         Ok(snapshot)
