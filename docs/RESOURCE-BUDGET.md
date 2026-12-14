@@ -7,21 +7,22 @@ This document records the empirical memory and CPU budgets for ZenOmen on Linux,
 ## 1. Budget Targets vs Empirical Measurements
 
 ZenOmen operates as two distinct processes with independent resource constraints:
-1. **User Interface Process (`zenomen`)**: Slint desktop application and hardware monitor client. Target: peak RSS ≤ 40 MB, idle dashboard CPU ≤ 0.1%, minimized tray CPU ≤ 0.02%.
+1. **User Interface Process (`zenomen`)**: GPUI desktop application and hardware monitor client. Target: peak working set ≤ 80 MB with the window open (GPUI GPU-renderer baseline), < 15 MB resident when tray-resident (window torn down and working set trimmed, §4), idle dashboard CPU ≤ 0.1%, tray CPU ≈ 0% (polling halted).
 2. **Hardware Service Daemon (`zenomen-hw`)**: Headless privileged D-Bus service for EC sysfs fan control and mode switching. Target: peak RSS ≤ 15 MB, idle CPU ≤ 0.01%.
 
 > **Separation Notice**: The hardware service budget is reported separately and never added to the UI figure. Any combined sum is strictly informational and is not a budget.
 
 ### Stage Matrix (UI Process: `zenomen`)
 
-| Stage | Target Private Dirty RSS | Measured Private Dirty | Measured VmRSS (Xvfb llvmpipe) | Target CPU | Measured CPU | Verdict | Notes |
-|---|---|---|---|---|---|---|---|
-| **Cold Start** | < 30 MB | **7.15 MB** | 7.15 MB | — | — | **PASS** | Captured before window initialization |
-| **Warm Dashboard** | < 38 MB | **16.56 MB** | 132.71 MB* | ≤ 0.10% | 0.0914%** | **PASS (Private_Dirty)** | 30 s after telemetry streaming |
-| **Tray Minimized** | < 25 MB | **16.59 MB** | 95.57 MB* | ≤ 0.02% | **0.0000%** | **PASS (Private_Dirty)** | Visibility-gated sampling halts polling |
-| **Peak Load** | ≤ 40 MB | **28.50 MB** | 141.20 MB* | — | < 1.0% | **PASS (Private_Dirty)** | Rapid navigation across all screens |
+| Stage | Budget | Measured | Evidence | Notes |
+|---|---|---|---|---|
+| **Warm Dashboard (window open)** | Peak WS ≤ 80 MB | Steady WS **55–62 MB**, private commit 71.5 MB; peak WS **78.5 MB** during navigation | Release build (installed v1.2.0), Windows Task Manager / process APIs | GPUI renderer + glyph atlas + DirectWrite baseline; flat over 30 s (62.2 → 61.9 MB), no growth |
+| **Idle Dashboard CPU** | ≤ 0.10% | ≈0.02 CPU-s over 30 s (≈0.07% of one core) | Windows process CPU-time delta over 30 s idle | 1 Hz telemetry notify only; no animation loop |
+| **Tray-Resident (window torn down)** | Resident WS < 15 MB | Debug build: WS **113.8 → 3.9 MB** after teardown + trim; committed private retained (allocator arenas) | Debug build live cycle: open → close-to-tray → second-launch restore (bounds exact) | Resident set is what Task Manager reports; committed private falls only by freed renderer allocations. Release tray soak pending (§3) |
 
-*\*Note on Xvfb / Mesa Software Rasterizer Environment Deviation*: Under headless Xvfb environments lacking hardware GPU acceleration, Mesa maps the multi-threaded LLVM software JIT and software rasterizer (`llvmpipe-0` through `llvmpipe-11`) directly into the process address space, inflating file-backed shared/clean memory (`VmRSS`). True process-private heap and dirty pages (`Private_Dirty` in `/proc/self/smaps_rollup`) remain strictly at ≤ 28.5 MB, well within the ≤ 40 MB requirement. On hardware with native GPU acceleration, this software rasterizer inflation does not occur.
+> **Supersedes the Slint-era budget.** Under Slint/FemtoVG the GUI measured ≤ 28.5 MB peak `Private_Dirty` (Linux/Xvfb) against a ≤ 40 MB target. GPUI's GPU renderer baseline does not fit that budget with the window open, so the open-window budget is now ≤ 80 MB working set (measured peak 78.5 MB), and the footprint is recovered in tray residency by tearing the window down (§4). Slint-era measurements remain in git history (pre-1.2.0).
+
+*\*Methodology notes*: On Windows, "memory" in Task Manager is the working set (resident pages); private commit includes retained allocator arenas and GPU-heap commitments that are not all resident. On Linux, `VmRSS` includes shared file-backed driver mappings (notably Mesa `llvmpipe` under headless Xvfb); use `Private_Dirty` from `/proc/<pid>/smaps_rollup` for heap truth and treat VmRSS as an upper bound.
 
 \*\*Command & Window for Dashboard idle CPU:
 `./scripts/measure-budget.sh dashboard-open 60 ./target/release/zenomen` (or `xvfb-run -a`). Sampling interval 1s over 60 seconds.
@@ -52,7 +53,7 @@ The hardware service daemon is a pure Rust service communicating over D-Bus (`co
   ```bash
   ./scripts/measure-budget.sh --soak 7200 tray-minimized ./target/release/zenomen --minimized
   ```
-  Flatness criteria for human verification: peak RSS ≤ 40 MB, RSS growth after 5-minute warmup ≤ 1.0 MB.
+  Flatness criteria for human verification: open-window working set ≤ 80 MB; tray-resident resident-set growth after the post-trim warmup ≤ 1.0 MB. (The harness samples Linux `/proc`; on Windows verify with Task Manager/process counters, distinguishing resident working set from private commit.)
 
 ---
 
@@ -63,8 +64,10 @@ To achieve the ≤ 0.02% CPU target when minimized:
 2. When the main window receives `on_close_requested` and hides to the tray, `SetUiVisible(false)` is dispatched to the background worker.
 3. In `src/core/worker.rs`, when `ui_visible == false`, the periodic deadline timer is suppressed and the worker thread blocks indefinitely on `command_receiver.recv()`.
 4. When restored from the system tray (`DesktopAction::PresentWindow`), `SetUiVisible(true)` triggers an immediate sample refresh so the user never sees stale metrics, before resuming periodic polling.
+5. On tray entry the GPUI window is **destroyed, not hidden** (its bounds are saved first), releasing the D3D12/Vulkan renderer, GPU surfaces and glyph atlas. `QuitMode::Explicit` keeps the app alive with zero windows; tray Open (and, on Windows, a second launch signalling the hidden present-message window in `src/desktop/windows/single_instance.rs`) recreates the window at the saved bounds.
+6. Shortly after tray entry (or a minimized start) on Windows, a delayed `EmptyWorkingSet` sheds resident pages from heap arenas the allocator retains after the renderer is freed. Committed private memory is unchanged; pages re-fault on present.
 
-Empirical result: **0 delta jiffies over 10 seconds (0.0000% CPU)** while minimized.
+Empirical result: **0 delta jiffies over 10 seconds (0.0000% CPU)** while minimized. Memory (debug build, Windows, live cycle): open WS 113.8 MB → tray-resident **3.9 MB** after teardown + trim (private commit 132.9 → 127.6 MB retained by allocator arenas) → window recreated by a second launch at the exact pre-close bounds. Release-build tray numbers are pending the §3 soak.
 
 ---
 

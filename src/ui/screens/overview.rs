@@ -22,6 +22,54 @@ use crate::ui::theme::Theme;
 #[cfg(feature = "gpui-ui")]
 use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
+/// Format a byte-per-second rate as `(value, unit)` for a metric card, using
+/// decimal SI scaling (`850 KB/s`, `12.5 MB/s`). Values below 100 in the chosen
+/// unit keep one decimal; larger values and whole bytes render as integers.
+pub fn format_network_rate(bps: u64) -> (String, &'static str) {
+    const UNITS: [&str; 4] = ["B/s", "KB/s", "MB/s", "GB/s"];
+    let mut value = bps as f64;
+    let mut unit = 0usize;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let text = if unit == 0 {
+        bps.to_string()
+    } else if value < 100.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    };
+    (text, UNITS[unit])
+}
+
+/// [`format_network_rate`] as a single string, for detail lines.
+pub fn format_network_rate_full(bps: u64) -> String {
+    let (value, unit) = format_network_rate(bps);
+    format!("{value} {unit}")
+}
+
+/// Normalize a raw byte-rate series to 0–100 against its window peak for the
+/// percent-based sparkline painter, returning the peak (bytes/sec) alongside.
+#[cfg(feature = "gpui-ui")]
+fn normalize_to_percent(samples: &[Option<f32>]) -> (Option<f32>, Vec<Option<f32>>) {
+    let peak = samples
+        .iter()
+        .filter_map(|s| *s)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |m| m.max(v))));
+    match peak {
+        Some(peak) => {
+            let normalized = samples
+                .iter()
+                .map(|s| s.filter(|v| v.is_finite()).map(|v| v / peak * 100.0))
+                .collect();
+            (Some(peak), normalized)
+        }
+        None => (None, samples.to_vec()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverviewScreen {
     pub cpu_temp_card: MetricCard,
@@ -30,6 +78,8 @@ pub struct OverviewScreen {
     pub memory_card: MetricCard,
     pub fan_rpm_cards: Vec<MetricCard>,
     pub battery_card: Option<MetricCard>,
+    pub download_card: MetricCard,
+    pub upload_card: MetricCard,
 }
 
 impl OverviewScreen {
@@ -69,6 +119,18 @@ impl OverviewScreen {
             }
         }
 
+        let (download_str, download_unit) = snap
+            .and_then(|s| s.network_download_bps)
+            .map(format_network_rate)
+            .unwrap_or_else(|| ("--".to_string(), "B/s"));
+        let download_card = MetricCard::new("Network Download", download_str, download_unit);
+
+        let (upload_str, upload_unit) = snap
+            .and_then(|s| s.network_upload_bps)
+            .map(format_network_rate)
+            .unwrap_or_else(|| ("--".to_string(), "B/s"));
+        let upload_card = MetricCard::new("Network Upload", upload_str, upload_unit);
+
         let battery_card = snap.and_then(|s| s.battery.as_ref()).map(|b| {
             let status = match b.charging {
                 Some(true) => "Charging",
@@ -89,6 +151,8 @@ impl OverviewScreen {
             memory_card,
             fan_rpm_cards,
             battery_card,
+            download_card,
+            upload_card,
         }
     }
 }
@@ -152,6 +216,10 @@ impl Render for OverviewView {
         let cpu_samples: Vec<Option<f32>> = points.iter().map(|p| p.cpu).collect();
         let gpu_samples: Vec<Option<f32>> = points.iter().map(|p| p.gpu).collect();
         let ram_samples: Vec<Option<f32>> = points.iter().map(|p| p.ram).collect();
+        let download_raw: Vec<Option<f32>> = points.iter().map(|p| p.download).collect();
+        let upload_raw: Vec<Option<f32>> = points.iter().map(|p| p.upload).collect();
+        let (download_peak, download_samples) = normalize_to_percent(&download_raw);
+        let (upload_peak, upload_samples) = normalize_to_percent(&upload_raw);
 
         let cpu_val: SharedString = snap
             .filter(|_| caps.has_cpu_metrics())
@@ -197,6 +265,34 @@ impl Render for OverviewView {
             s.fan_rpms
                 .get(1)
                 .map(|r| SharedString::from(format!("Fan 2 · {r} RPM")))
+        });
+
+        let download_bps = snap.and_then(|s| s.network_download_bps);
+        let (download_val, download_unit): (SharedString, SharedString) = download_bps
+            .map(|bps| {
+                let (value, unit) = format_network_rate(bps);
+                (value.into(), unit.into())
+            })
+            .unwrap_or_default();
+        let download_detail = download_peak.map(|peak| {
+            SharedString::from(format!(
+                "Peak {} in window",
+                format_network_rate_full(peak.round() as u64)
+            ))
+        });
+
+        let upload_bps = snap.and_then(|s| s.network_upload_bps);
+        let (upload_val, upload_unit): (SharedString, SharedString) = upload_bps
+            .map(|bps| {
+                let (value, unit) = format_network_rate(bps);
+                (value.into(), unit.into())
+            })
+            .unwrap_or_default();
+        let upload_detail = upload_peak.map(|peak| {
+            SharedString::from(format!(
+                "Peak {} in window",
+                format_network_rate_full(peak.round() as u64)
+            ))
         });
 
         let cards_row = div()
@@ -261,6 +357,36 @@ impl Render for OverviewView {
                     accent: c.accent_gold,
                     value_color: None,
                     sparkline_samples: None,
+                    sparkline_capacity: cap,
+                },
+                cx,
+            ))
+            .child(render_metric_card(
+                MetricCardView {
+                    label: "Network download".into(),
+                    icon: IconName::Network,
+                    value: download_val,
+                    unit: download_unit,
+                    detail: download_detail,
+                    available: download_bps.is_some(),
+                    accent: c.accent_primary,
+                    value_color: None,
+                    sparkline_samples: Some(download_samples),
+                    sparkline_capacity: cap,
+                },
+                cx,
+            ))
+            .child(render_metric_card(
+                MetricCardView {
+                    label: "Network upload".into(),
+                    icon: IconName::Network,
+                    value: upload_val,
+                    unit: upload_unit,
+                    detail: upload_detail,
+                    available: upload_bps.is_some(),
+                    accent: c.accent_gold,
+                    value_color: None,
+                    sparkline_samples: Some(upload_samples),
                     sparkline_capacity: cap,
                 },
                 cx,
@@ -346,5 +472,27 @@ impl Render for OverviewView {
                 ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_rate_formats_decimal_units() {
+        assert_eq!(format_network_rate(0), ("0".to_string(), "B/s"));
+        assert_eq!(format_network_rate(999), ("999".to_string(), "B/s"));
+        assert_eq!(format_network_rate(1_000), ("1.0".to_string(), "KB/s"));
+        assert_eq!(format_network_rate(850_000), ("850".to_string(), "KB/s"));
+        assert_eq!(
+            format_network_rate(12_500_000),
+            ("12.5".to_string(), "MB/s")
+        );
+        assert_eq!(
+            format_network_rate(2_500_000_000),
+            ("2.5".to_string(), "GB/s")
+        );
+        assert_eq!(format_network_rate_full(12_500_000), "12.5 MB/s");
     }
 }

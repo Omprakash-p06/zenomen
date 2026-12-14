@@ -186,6 +186,13 @@ fn nominal_snapshot(tick: u64) -> TelemetrySnapshot {
     let fan_1_rpm = (3_100.0 + 700.0 * (phase * 0.30).sin()).round() as u32;
     let fan_2_rpm = (2_900.0 + 700.0 * (phase * 0.27 + 0.8).sin()).round() as u32;
 
+    // Network throughput oscillates around a busy-laptop profile: ~2–10 MB/s
+    // down, ~0.3–1.5 MB/s up.
+    let network_download_bps =
+        Some(((6_000_000.0 + 4_000_000.0 * (phase * 0.21).sin()).max(0.0)) as u64);
+    let network_upload_bps =
+        Some(((900_000.0 + 600_000.0 * (phase * 0.30 + 1.0).sin()).max(0.0)) as u64);
+
     TelemetrySnapshot {
         cpu_name: CPU_MODEL.to_string(),
         cpu_utilization,
@@ -205,6 +212,8 @@ fn nominal_snapshot(tick: u64) -> TelemetrySnapshot {
             "performance".to_string(),
         ],
         rgb_profile: Some("aurora".to_string()),
+        network_download_bps,
+        network_upload_bps,
         battery: Some(crate::hardware::BatteryTelemetry {
             present: true,
             charge_percent: Some(85),

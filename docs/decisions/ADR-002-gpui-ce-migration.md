@@ -74,6 +74,7 @@ and eliminates the dual-backend risk of shipping two UIs.
 - **Bundled fonts & theme tokens (`src/ui/theme/`):** `Inter` (`Regular`, `SemiBold`) and `JetBrains Mono` are bundled in `data/fonts/` and registered via `cx.text_system().add_fonts(...)`; all colors, spacing, and typography flow through `Theme::global(cx)`.
 - **Canvas telemetry charts (`src/ui/components/telemetry_chart.rs`, `sparkline.rs`):** Anti-aliased strokes, vertical gradient fills, 80% threshold guide, and `None`/`NaN`/`Inf` gap breaks rendered via GPUI `canvas` + `PathBuilder`.
 - **Slint retired:** `slint`, `slint-build`, `src/app.rs`, and `ui/` have been removed; `zenomen` builds with `gpui-ui` as the default UI feature while `zenomen-hw` continues building with `--no-default-features`.
+- **Tray residency memory (2026-12-14):** GPUI's renderer baseline (~55–62 MB steady working set, 78.5 MB peak on Windows release builds) supersedes the Slint-era ≤40 MB open-window budget. Close-to-tray now destroys the GPUI window instead of hiding it (bounds restored on recreation; a hidden present-message window lets Windows second launches recreate it) and trims the working set, collapsing the tray-resident resident set (debug build: 113.8 MB → 3.9 MB). See `docs/RESOURCE-BUDGET.md`.
 
 ## Rollback
 

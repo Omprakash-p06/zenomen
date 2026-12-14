@@ -20,6 +20,7 @@ pub enum IconName {
     Warning,
     Unavailable,
     Stethoscope,
+    Network,
 }
 
 impl IconName {
@@ -34,6 +35,7 @@ impl IconName {
             "power" | "speed" => Self::Power,
             "keyboard" | "palette" => Self::Keyboard,
             "settings" => Self::Settings,
+            "network" => Self::Network,
             "warning" => Self::Warning,
             "unavailable" => Self::Unavailable,
             "stethoscope" | "diagnostics" | "build" => Self::Stethoscope,
@@ -55,6 +57,7 @@ impl IconName {
             Self::Warning => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M 10 2.5 L 18 17 H 2 Z M 10 8 V 12 M 10 14.6 V 14.7"/></svg>"#,
             Self::Unavailable => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M 3 10 A 7 7 0 1 0 17 10 A 7 7 0 1 0 3 10 M 5.2 5.2 L 14.8 14.8"/></svg>"#,
             Self::Stethoscope => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M 6 2.5 V 7 A 4 4 0 0 0 14 7 V 2.5 M 4 2.5 H 8 M 12 2.5 H 16 M 10 11 V 13 A 2.5 2.5 0 0 0 15 13 V 11.5 M 13.5 10.5 A 1.5 1.5 0 1 0 16.5 10.5 A 1.5 1.5 0 1 0 13.5 10.5"/></svg>"#,
+            Self::Network => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M 6.5 3 V 11 M 6.5 11 L 3.8 8.3 M 6.5 11 L 9.2 8.3 M 13.5 17 V 9 M 13.5 9 L 10.8 11.7 M 13.5 9 L 16.2 11.7"/></svg>"#,
         }
     }
 }

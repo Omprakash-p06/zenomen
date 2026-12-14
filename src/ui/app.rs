@@ -157,6 +157,29 @@ mod runtime {
         ]
     );
 
+    /// Shed resident pages shortly after entering tray residency.
+    ///
+    /// Window teardown releases the renderer's committed allocations, but the
+    /// process allocator retains freed heap arenas in the working set. A delayed
+    /// `EmptyWorkingSet` on a side thread drops those resident pages (they
+    /// re-fault on present); committed private memory is unchanged. Tray entry
+    /// is rare, so the short-lived thread is immaterial.
+    #[cfg(target_os = "windows")]
+    fn trim_working_set_soon() {
+        let _ = std::thread::Builder::new()
+            .name("zenomen-tray-trim".to_string())
+            .spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(750));
+                // SAFETY: the pseudo-handle targets this process;
+                // EmptyWorkingSet only discards its resident working-set pages.
+                unsafe {
+                    let _ = windows_sys::Win32::System::ProcessStatus::EmptyWorkingSet(
+                        windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                    );
+                }
+            });
+    }
+
     /// Zero-dependency async MPSC queue that wakes GPUI's foreground task with zero polling.
     struct AsyncNotifyQueue<T> {
         inner: Mutex<(VecDeque<T>, Option<Waker>, bool)>,
@@ -597,6 +620,7 @@ mod runtime {
         tray_available: bool,
         close_to_tray_flag: Arc<AtomicBool>,
         window_slot: Rc<RefCell<Option<WindowHandle<ZenOmenWindow>>>>,
+        window_bounds_slot: Rc<RefCell<Option<WindowBounds>>>,
     }
 
     fn open_main_window(handles: WindowContextHandles, cx: &mut App) {
@@ -608,9 +632,10 @@ mod runtime {
             tray_available,
             close_to_tray_flag,
             window_slot,
+            window_bounds_slot,
         } = handles;
         let theme = Theme::global(cx);
-        let bounds = Bounds::centered(
+        let default_bounds = Bounds::centered(
             None,
             size(
                 px(theme.spacing.default_width_px),
@@ -618,6 +643,15 @@ mod runtime {
             ),
             cx,
         );
+        // Restore the bounds captured when the previous window closed to the tray
+        // so recreation does not reset position/size. Fullscreen reopens windowed
+        // rather than grabbing the display uninvited from a tray launch.
+        let bounds = match window_bounds_slot.borrow_mut().take() {
+            Some(WindowBounds::Windowed(bounds)) => WindowBounds::Windowed(bounds),
+            Some(WindowBounds::Maximized(bounds)) => WindowBounds::Maximized(bounds),
+            Some(WindowBounds::Fullscreen(bounds)) => WindowBounds::Windowed(bounds),
+            None => WindowBounds::Windowed(default_bounds),
+        };
         let min_size = size(
             px(theme.spacing.min_width_px),
             px(theme.spacing.min_height_px),
@@ -626,10 +660,11 @@ mod runtime {
         let shell_close = shell.clone();
         let slot_open = window_slot.clone();
         let slot_close = window_slot;
+        let bounds_close = window_bounds_slot.clone();
 
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
                 window_min_size: Some(min_size),
                 titlebar: Some(TitlebarOptions {
                     title: Some(SharedString::from("ZenOmen")),
@@ -649,35 +684,22 @@ mod runtime {
                 let close_flag = close_to_tray_flag.clone();
                 let slot_inner = slot_close.clone();
 
-                window.on_window_should_close(cx, move |_window, cx| {
+                window.on_window_should_close(cx, move |window, cx| {
                     if tray_available && close_flag.load(Ordering::Relaxed) {
-                        tracing::info!("window close requested; minimizing to tray");
+                        // Tear the GPUI window down instead of hiding it: the
+                        // renderer, GPU surfaces and glyph atlas are released, so a
+                        // tray-resident ZenOmen keeps only its worker/bridge memory.
+                        // QuitMode::Explicit (set at launch) keeps the app alive with
+                        // zero windows; tray Open and second launches recreate the
+                        // window via open_main_window, restoring these bounds.
+                        tracing::info!(
+                            "window close requested; closing to tray (window torn down)"
+                        );
+                        *bounds_close.borrow_mut() = Some(window.window_bounds());
                         dispatch_command(close_cmd.as_ref(), AppCommand::SetUiVisible(false));
                         log_benchmark("tray-minimized");
-
                         #[cfg(target_os = "windows")]
-                        {
-                            let title: Vec<u16> = format!(
-                                "{}\0",
-                                crate::desktop::windows::single_instance::WINDOW_TITLE
-                            )
-                            .encode_utf16()
-                            .collect();
-                            // SAFETY: `title` is a null-terminated UTF-16 string matching our main window.
-                            unsafe {
-                                let hwnd = windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(
-                                    std::ptr::null(),
-                                    title.as_ptr(),
-                                );
-                                if !hwnd.is_null() {
-                                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
-                                        hwnd,
-                                        windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
-                                    );
-                                    return false;
-                                }
-                            }
-                        }
+                        trim_working_set_soon();
 
                         *slot_inner.borrow_mut() = None;
                         let _ = cx;
@@ -828,6 +850,11 @@ mod runtime {
 
         let action_queue = AsyncNotifyQueue::new();
         let action_queue_tx = action_queue.clone();
+        // Windows second launches signal this queue via the hidden present
+        // window (installed on the GPUI thread below) when the main window has
+        // been torn down for tray residency and cannot be found by title.
+        #[cfg(target_os = "windows")]
+        let present_queue = action_queue_tx.clone();
         let desktop_action_thread = std::thread::Builder::new()
             .name("zenomen-desktop-actions".to_string())
             .spawn(move || {
@@ -848,6 +875,13 @@ mod runtime {
             .run(move |cx: &mut App| {
                 register_bundled_fonts(cx);
                 cx.set_global(Theme::default());
+
+                // Created here, on the thread that will pump Win32 messages, so a
+                // second launch can ask us to recreate the torn-down tray window.
+                #[cfg(target_os = "windows")]
+                crate::desktop::windows::install_present_window(move || {
+                    present_queue.push(DesktopAction::PresentWindow);
+                });
 
                 cx.bind_keys([
                     KeyBinding::new("ctrl-1", Nav1, None),
@@ -884,6 +918,8 @@ mod runtime {
 
                 let window_slot: Rc<RefCell<Option<WindowHandle<ZenOmenWindow>>>> =
                     Rc::new(RefCell::new(None));
+                let window_bounds_slot: Rc<RefCell<Option<WindowBounds>>> =
+                    Rc::new(RefCell::new(None));
 
                 let window_handles = WindowContextHandles {
                     shell: shell.clone(),
@@ -893,12 +929,15 @@ mod runtime {
                     tray_available,
                     close_to_tray_flag: close_to_tray_flag.clone(),
                     window_slot: window_slot.clone(),
+                    window_bounds_slot,
                 };
 
                 if start_minimized && tray_available {
                     tracing::info!("starting minimized in system tray");
                     dispatch_command(Some(&command_sender), AppCommand::SetUiVisible(false));
                     log_benchmark("tray-minimized");
+                    #[cfg(target_os = "windows")]
+                    trim_working_set_soon();
                 } else {
                     open_main_window(window_handles.clone(), cx);
                     cx.activate(true);
@@ -1023,6 +1062,8 @@ mod tests {
                 power_profiles: vec!["quiet".into(), "balanced".into()],
                 rgb_profile: None,
                 battery: None,
+                network_download_bps: Some(5_000_000),
+                network_upload_bps: Some(700_000),
             }),
             None,
         );

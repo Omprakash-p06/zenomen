@@ -1,6 +1,6 @@
 # Contributing to ZenOmen
 
-Thank you for contributing to **ZenOmen**! To protect hardware safety, user privacy, and our strict resource budget (`<=40 MB` peak GUI RSS), all contributions and Pull Requests follow the global rules below.
+Thank you for contributing to **ZenOmen**! To protect hardware safety, user privacy, and our strict resource budget (`<=80 MB` peak GUI working set with the window open, far less tray-resident; see `docs/RESOURCE-BUDGET.md`), all contributions and Pull Requests follow the global rules below.
 
 ---
 

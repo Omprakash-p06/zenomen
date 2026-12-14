@@ -15,6 +15,8 @@ fn history_strictly_bounds_samples_to_120_on_overflow() {
             gpu: Some((i * 2) as f32),
             ram: Some(50.0),
             fan: None,
+            download: Some((i * 1000) as f32),
+            upload: None,
         });
     }
 
@@ -74,6 +76,8 @@ fn generate_chart_paths_produces_all_three_series() {
             gpu: Some(30.0 + i as f32),
             ram: Some(40.0 + i as f32),
             fan: None,
+            download: Some(1_000_000.0 + i as f32 * 100_000.0),
+            upload: Some(100_000.0),
         });
     }
 

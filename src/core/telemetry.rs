@@ -38,7 +38,7 @@ pub const CHART_HEIGHT: f32 = 140.0;
 pub const SPARKLINE_WIDTH: f32 = 200.0;
 pub const SPARKLINE_HEIGHT: f32 = 28.0;
 
-/// One sample, reduced to the four series the charts can plot.
+/// One sample, reduced to the series the charts can plot.
 ///
 /// `None` means "not reported this tick" — the distinction the chart break and
 /// the unavailable state both depend on.
@@ -56,6 +56,11 @@ pub struct TelemetryPoint {
     /// First fan tachometer, RPM. Stored for a later cooling chart; the three
     /// Overview series are CPU, GPU and RAM.
     pub fan: Option<f32>,
+    /// Network download throughput, bytes/sec. Sparklines normalize against
+    /// the window peak before plotting (the percent chart pair stays 0–100).
+    pub download: Option<f32>,
+    /// Network upload throughput, bytes/sec.
+    pub upload: Option<f32>,
 }
 
 impl TelemetryPoint {
@@ -72,6 +77,8 @@ impl TelemetryPoint {
             ram: (snapshot.ram_total_mb > 0)
                 .then(|| (snapshot.ram_used_mb as f32 / snapshot.ram_total_mb as f32) * 100.0),
             fan: snapshot.fan_rpms.first().map(|rpm| *rpm as f32),
+            download: snapshot.network_download_bps.map(|bps| bps as f32),
+            upload: snapshot.network_upload_bps.map(|bps| bps as f32),
         }
     }
 }
@@ -327,6 +334,8 @@ mod tests {
                 gpu: None,
                 ram: None,
                 fan: None,
+                download: None,
+                upload: None,
             });
         }
         assert_eq!(history.sample_count(), MAX_SAMPLES);
@@ -404,6 +413,8 @@ mod tests {
                 gpu: None,
                 ram: None,
                 fan: None,
+                download: None,
+                upload: None,
             });
         }
         assert_eq!(history.sample_count(), 50);

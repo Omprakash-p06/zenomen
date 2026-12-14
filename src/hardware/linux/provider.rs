@@ -14,12 +14,14 @@ use crate::hardware::linux::gpu::{
     GpuDevice, GpuVendor, NvidiaSampler, enumerate_drm_gpus, sample_amd_gpu,
 };
 use crate::hardware::linux::memory::read_memory_snapshot;
+use crate::hardware::network::NetworkSampler;
 use crate::hardware::registry::SensorRegistry;
 use crate::hardware::{HardwareCapabilities, HardwareProvider, TelemetrySnapshot};
 
 /// Provider reading telemetry from standard Linux kernel sysfs and procfs interfaces.
 pub struct LinuxHardwareProvider {
     cpu_sampler: Mutex<CpuSampler>,
+    network_sampler: Mutex<NetworkSampler>,
     cpu_model: String,
     cpufreq_path: PathBuf,
     acpi_root: PathBuf,
@@ -83,6 +85,7 @@ impl LinuxHardwareProvider {
 
         Self {
             cpu_sampler: Mutex::new(CpuSampler::new()),
+            network_sampler: Mutex::new(NetworkSampler::new()),
             cpu_model,
             cpufreq_path: cpufreq_path.to_path_buf(),
             acpi_root: acpi_root.to_path_buf(),
@@ -210,6 +213,20 @@ impl HardwareProvider for LinuxHardwareProvider {
 
         // 5. Battery Telemetry (MON-01, MON-02)
         snapshot.battery = sample_battery_telemetry(&self.power_supply_root);
+
+        // 6. Network throughput from /proc/net/dev cumulative counters
+        if let Ok(net_dev) = std::fs::read_to_string("/proc/net/dev")
+            && let Some((rx_bytes, tx_bytes)) =
+                crate::hardware::linux::network::parse_net_dev(&net_dev)
+        {
+            let mut sampler = self
+                .network_sampler
+                .lock()
+                .map_err(|e| format!("network sampler lock poisoned: {e}"))?;
+            let (download_bps, upload_bps) = sampler.sample(rx_bytes, tx_bytes);
+            snapshot.network_download_bps = download_bps;
+            snapshot.network_upload_bps = upload_bps;
+        }
 
         Ok(snapshot)
     }

@@ -2,7 +2,7 @@
 //!
 //! Exposes `org.kde.StatusNotifierItem` and `com.canonical.dbusmenu` directly on
 //! the user session bus, eliminating heavy toolkit dependencies (GTK, Qt, Tao)
-//! and maintaining the strict <=40 MB peak RSS budget (SYS-01, SYS-10, PERF-01).
+//! and maintaining the GPUI resource budget in `docs/RESOURCE-BUDGET.md` (SYS-01, SYS-10, PERF-01).
 
 use std::collections::HashMap;
 use std::sync::mpsc::SyncSender;
