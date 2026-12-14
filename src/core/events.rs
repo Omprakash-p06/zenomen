@@ -2,8 +2,8 @@
 //!
 //! `AppCommand` travels UI -> core: a user action becomes a command and nothing
 //! else. `AppEvent` travels core -> UI: every visible change is the result of
-//! one of these, applied inside `slint::invoke_from_event_loop`. There is no
-//! other path into the UI, which is what FOUND-05 requires.
+//! one of these, applied onto GPUI state entities on the foreground executor.
+//! There is no other path into the UI, which is what FOUND-05 requires.
 
 use crate::hardware::{HardwareCapabilities, TelemetrySnapshot};
 
@@ -33,7 +33,7 @@ impl ScreenId {
         Self::Diagnostics,
     ];
 
-    /// Index this screen is routed by in `ui/app.slint`.
+    /// Index this screen is routed by in the sidebar.
     pub fn index(self) -> usize {
         match self {
             Self::Overview => 0,
@@ -111,8 +111,8 @@ pub enum AppCommand {
 
 /// Something the core wants the UI to show.
 ///
-/// Each variant maps to one `slint::invoke_from_event_loop` closure in
-/// `src/app.rs`; nothing here carries a sysfs path or a command to run.
+/// Each variant updates a GPUI state entity in `src/ui/app.rs`; nothing here
+/// carries a sysfs path or a command to run.
 // `large_enum_variant`: a sample is the only large payload, it is produced once
 // per tick and moved straight through a channel — boxing it would add an
 // allocation per sample and buy nothing, because these are never accumulated.

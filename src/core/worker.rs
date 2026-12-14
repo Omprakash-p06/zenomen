@@ -12,7 +12,7 @@
 //!    hardware, sends the snapshot, and resets the next deadline.
 //! 2. Thread isolation (`PERF-03`, `FOUND-05`):
 //!    All hardware provider sampling runs on this dedicated background thread.
-//!    The Slint UI thread never touches hardware, never waits on sensor I/O,
+//!    The GPUI foreground thread never touches hardware, never waits on sensor I/O,
 //!    and only receives plain events through the bridge.
 
 use std::sync::Arc;

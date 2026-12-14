@@ -2,7 +2,7 @@
 ; Generates ZenOmen-Setup-x64.exe
 
 #define MyAppName "ZenOmen"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "ZenOmen Contributors"
 #define MyAppURL "https://github.com/Omprakash-p06/zenomen"
 #define MyAppExeName "zenomen.exe"

@@ -7,8 +7,8 @@
 //!   memory story of the charts (MON-09, and the T-01-05 threat): a two-hour
 //!   session holds the same 120 points as a two-minute one.
 //! * [`generate_svg_path`] turns a series into `M x y L x y …` commands. The
-//!   `.slint` layer only renders the string — it never computes geometry — so
-//!   the gap and empty-state rules can be tested without a display server.
+//!   UI layer never computes telemetry windowing — so the gap and empty-state
+//!   rules can be tested without a display server.
 //!
 //! A `None` sample is a *gap*, not a zero: the generator lifts the pen (`M`
 //! again on the next value) instead of drawing a line through a reading that

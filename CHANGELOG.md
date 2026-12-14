@@ -10,8 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
 ### Changed
+- Migrated the production desktop UI from Slint to standalone GPUI (`gpui = 0.3.0`, `gpui_platform = 0.3.0`), replacing `src/app.rs` and `ui/` with `src/ui/` (`ShellEntity`, `TelemetryEntity`, `HardwareControlEntity`, Indigo + Gold dark-first palette, bundled `Inter` & `JetBrains Mono` in `data/fonts/`, custom `TitlebarOptions`, and GPUI `canvas` + `PathBuilder` telemetry charts/sparklines across all 6 screens).
+- Refreshed all 6 screenshots in `docs/screenshots/` (`overview.png`, `cooling.png`, `performance.png`, `lighting.png`, `settings.png`, `diagnostics.png`) and `README.md` from the rendered GPUI desktop application.
+- Updated CI and release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) and Debian package dependencies in `Cargo.toml` for GPUI's native Linux graphics/windowing libraries (`libwayland-dev`, `libxkbcommon-x11-dev`, `libvulkan-dev`, `pkg-config`).
 - Updated `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` to reference the installed GPUI and UI taste skills (`gpui-kit`, `gpui-kit-design-guides`, `cnwzhu/gpui-skills`, and `product-ui-taste`) for GPUI development.
+
+### Removed
+- Removed `slint`, `slint-build`, `src/app.rs`, and the legacy `ui/` Slint source directory after achieving 6-screen feature parity in GPUI.
 
 ## [1.1.1] - 2026-12-14
 

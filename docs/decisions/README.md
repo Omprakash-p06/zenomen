@@ -10,7 +10,7 @@ Every significant architectural, hardware-safety, IPC security, packaging, or UI
 | ID | Title | Status | Date | Scope |
 |---|---|---|---|---|
 | [ADR-001](ADR-001-ui-framework.md) | Retain Slint as the UI framework | Superseded by ADR-002 (active v1.0.0 runtime per ADR-004) | 2026-11-07 | UI Presentation |
-| [ADR-002](ADR-002-gpui-ce-migration.md) | Migrate the production UI to GPUI-CE | Accepted (staged in `src/ui/`, Slint active in v1.0.0) | 2026-11-07 | UI Architecture |
+| [ADR-002](ADR-002-gpui-ce-migration.md) | Migrate the production UI to GPUI | Accepted (Implemented on `gpui 0.3.0`; Slint retired) | 2026-12-14 | UI Architecture |
 | [ADR-003](ADR-003-windows-service-security.md) | Restricting Windows Hardware Service Named Pipe Security | Accepted | 2026-11-07 | Windows IPC Security |
 | [ADR-004](ADR-004-cross-platform-ui.md) | UI Platform Abstraction and Hardware Worker Decoupling | Accepted | 2026-11-07 | Core & UI Architecture |
 | [ADR-005](ADR-005-windows-hardware-interface.md) | Direct HP BIOS Interface via WMI `hpqBIntM` vs Kernel Drivers | Accepted | 2026-11-07 | Windows Hardware Driver |

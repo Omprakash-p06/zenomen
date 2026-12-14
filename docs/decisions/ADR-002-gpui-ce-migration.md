@@ -1,7 +1,7 @@
-# ADR-002: Migrate the production UI to GPUI-CE
+# ADR-002: Migrate the production UI to GPUI
 
-- **Status:** Accepted (staged in `src/ui/` behind ADR-004; Slint 1.18 remains the shipped v1.0.0 runtime UI)
-- **Date:** 2026-11-07
+- **Status:** Accepted (Implemented using standalone `gpui 0.3.0` + `gpui_platform 0.3.0`; Slint retired)
+- **Date:** 2026-11-07 (Completed: 2026-12-14)
 - **Decision owner:** ZenOmen maintainers
 - **Supersedes:** ADR-001 (Retain Slint as the UI framework)
 - **Related:** `src/ui/`, `docs/decisions/ADR-004-cross-platform-ui.md` (`UI-01`…`UI-04`)
@@ -67,8 +67,14 @@ and eliminates the dual-backend risk of shipping two UIs.
 | Declarative `.slint` files must be rewritten as Rust element trees | Port screen-by-screen using the existing `.slint` as the layout spec |
 | Windows runtime verification unavailable locally | Windows builds are type-checked in CI; runtime verification is explicitly reported as blocked |
 
+## Cutover Notes (2026-12-14)
+
+- **Standalone `gpui` (`=0.3.0`) + `gpui_platform` (`=0.3.0`):** `zed-industries/gpui` is published standalone on crates.io under Apache-2.0, eliminating the need to depend on a fork or full Zed monorepo pin.
+- **Fine-grained entity boundaries (`src/ui/entities.rs`):** `ShellEntity`, `TelemetryEntity`, and `HardwareControlEntity` isolate 1 Hz telemetry updates from sidebar, performance, lighting, and settings layouts.
+- **Bundled fonts & theme tokens (`src/ui/theme/`):** `Inter` (`Regular`, `SemiBold`) and `JetBrains Mono` are bundled in `data/fonts/` and registered via `cx.text_system().add_fonts(...)`; all colors, spacing, and typography flow through `Theme::global(cx)`.
+- **Canvas telemetry charts (`src/ui/components/telemetry_chart.rs`, `sparkline.rs`):** Anti-aliased strokes, vertical gradient fills, 80% threshold guide, and `None`/`NaN`/`Inf` gap breaks rendered via GPUI `canvas` + `PathBuilder`.
+- **Slint retired:** `slint`, `slint-build`, `src/app.rs`, and `ui/` have been removed; `zenomen` builds with `gpui-ui` as the default UI feature while `zenomen-hw` continues building with `--no-default-features`.
+
 ## Rollback
 
-The migration lives on `feat/cross-platform-release`. Slint files remain in the
-tree until the parity checklist passes; reverting the GPUI commits restores a
-working Slint build without data loss.
+The migration lives on `feat/gpui-migration`. Reverting the migration branch restores the prior Slint build if a platform regression is discovered.

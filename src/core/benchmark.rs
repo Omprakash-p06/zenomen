@@ -326,7 +326,7 @@ pub struct StageReport {
 
 /// Measure CPU and RSS over a specified time window.
 ///
-/// NOTE: Blocks for `window` duration. MUST NEVER be called from Slint UI thread.
+/// NOTE: Blocks for `window` duration. MUST NEVER be called from the UI thread.
 pub fn measure_stage(stage: &'static str, window: Duration) -> Result<StageReport, io::Error> {
     let cpu_start = read_cpu_sample()?;
     std::thread::sleep(window);

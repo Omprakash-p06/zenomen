@@ -19,7 +19,7 @@
 
 ## Overview
 
-ZenOmen is written from scratch in Rust and Slint to deliver a fast, responsive, and low-overhead control center. It replaces legacy command-line scripts with a secure, unprivileged desktop GUI and a privileged hardware service:
+ZenOmen is written from scratch in Rust and GPUI to deliver a fast, responsive, and low-overhead control center. It replaces legacy command-line scripts with a secure, unprivileged desktop GUI and a privileged hardware service:
 
 - **Hardware Telemetry**: Live CPU, GPU, and RAM utilization, package temperatures, fan speeds (RPM), and a configurable telemetry history window (30 s, 60 s, 120 s, or 300 s; default 120 s).
 - **Fan Controls**: Switching between automatic fan management and max cooling mode, with read-back verification through sysfs (`pwm1_enable`) on Linux and HP WMI on Windows.
@@ -40,7 +40,7 @@ ZenOmen is written from scratch in Rust and Slint to deliver a fast, responsive,
     <tr>
       <td align="center">
         <img src="docs/screenshots/overview.png" alt="ZenOmen Overview Dashboard" width="100%">
-        <br><sub><b>Overview</b> — Telemetry cards, rolling history charts, and process memory footprint</sub>
+        <br><sub><b>Overview</b> — Telemetry cards, sparklines, GPUI canvas utilization chart, and process memory footprint</sub>
       </td>
       <td align="center">
         <img src="docs/screenshots/cooling.png" alt="ZenOmen Cooling Control" width="100%">
@@ -50,11 +50,21 @@ ZenOmen is written from scratch in Rust and Slint to deliver a fast, responsive,
     <tr>
       <td align="center">
         <img src="docs/screenshots/performance.png" alt="ZenOmen Performance Profiles" width="100%">
-        <br><sub><b>Performance</b> — Coordinated system presets and ACPI platform profiles</sub>
+        <br><sub><b>Performance</b> — Coordinated system presets and ACPI / HP WMI platform profiles</sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/lighting.png" alt="ZenOmen Keyboard Lighting" width="100%">
+        <br><sub><b>Lighting</b> — 4-zone keyboard RGB status, built-in presets, and OpenOMEN import visibility</sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/settings.png" alt="ZenOmen Settings" width="100%">
+        <br><sub><b>Settings</b> — Desktop integration toggles, sensor polling interval, and chart history window</sub>
       </td>
       <td align="center">
         <img src="docs/screenshots/diagnostics.png" alt="ZenOmen Diagnostics" width="100%">
-        <br><sub><b>Diagnostics</b> — Sensor bindings, service status, and capability transparency</sub>
+        <br><sub><b>Diagnostics</b> — Sensor bindings, service connection security, and capability transparency</sub>
       </td>
     </tr>
   </table>
@@ -91,12 +101,10 @@ src/hardware/           Read-only telemetry: provider trait, sensor registry, li
 src/service/            Privileged control: Linux D-Bus/Polkit/sysfs, windows/ pipe + HP WMI driver
 src/desktop/            Tray, single instance, autostart, system integration installers
 src/config/  src/rgb/   Configuration persistence and RGB profiles/presets
-src/app.rs  ui/         Slint bridge and the live declarative UI
+src/ui/                 GPUI presentation shell, Indigo + Gold theme, canvas charts, and 6 screens
 tests/                  19 integration suites
-data/  packaging/       Installed system assets and DEB/AppImage/EXE/MSI packaging
+data/  packaging/       Bundled fonts, installed system assets, and DEB/AppImage/EXE/MSI packaging
 ```
-
-`src/ui/` contains a dormant GPUI-CE view-model scaffold (ADR-002); it is compiled but not used by either binary.
 
 ---
 
@@ -434,7 +442,6 @@ ZenOmen is designed for HP OMEN and Victus gaming laptops. Because HP uses diffe
 - **Linux display refresh-rate control** is not implemented, so combined presets change display mode only on Windows.
 - **Fan, power, preset, and RGB control require the privileged service**; without it ZenOmen is read-only telemetry and says so.
 - **Resource budgets are verified manually**; there is no CI gate on RSS or a GUI visual-regression suite.
-- **`src/ui/` is a dormant GPUI scaffold** compiled into the library but not used by either binary.
 
 ---
 
@@ -449,7 +456,7 @@ We welcome contributions! See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.
    git checkout -b feature/my-feature
    ```
 2. Monitor available disk space (`df -h`) before and after downloads, plugins, or builds on constrained devices.
-3. Make your changes adhering to existing design tokens (`ui/theme/colors.slint`, `metrics.slint`, `typography.slint`); spacing follows the 4 px grid.
+3. Make your changes adhering to existing design tokens (`src/ui/theme/colors.rs`, `spacing.rs`, `typography.rs`); spacing follows the 4 px / 8 px grid.
 4. Ensure formatting, Clippy, and all tests pass:
    ```bash
    cargo fmt --all -- --check
@@ -473,10 +480,10 @@ CI runs the same gates on Ubuntu and Windows, plus `cargo audit` on Linux.
 - **Board Safety**: never grant a Windows write capability from a board ID alone. Update `BoardValidation` only after completing the procedure in `docs/testing/HP_BOARD_VALIDATION.md`.
 - **Honest Telemetry**: missing sensors or interfaces must render `Unavailable` with diagnostic context rather than fabricated numbers or zeros.
 - **Single-writer UI state**: visible state changes flow through `AppEvent` → `AppState::apply`; the UI never mutates domain state directly.
-- **Strict Slint UI design system**:
-  - Dark mode palette: Obsidian `#0F1115` base, Charcoal `#17191E` cards, Slate `#232730` hover/selection, Gold `#E5A93C` accent.
-  - Spacing: 4 px grid increments (`ThemeMetrics`). No arbitrary pixel sizes.
-  - Symmetrical layout: control cards must stretch evenly and remain centered within the content area.
+- **GPUI design system**:
+  - Dark mode palette (Indigo + Gold): Canvas `#0E1015`, Sidebar `#12151C`, Surface `#161A23`, Elevated `#1D222E`, Indigo `#6366F1` primary accent, Gold `#D4A853` brand accent.
+  - Spacing & typography: 4 px / 8 px grid increments (`Spacing`), bundled `Inter` for UI prose, `JetBrains Mono` for all live numeric readouts.
+  - Flat surfaces: no nested cards, 1 px subtle hairlines (`#242A38`), distinct hover/focus/active/disabled states.
 - **Documentation stays in sync**: interface, test-count, or build-requirement changes must update `README.md`, `CHANGELOG.md`, `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`, and relevant `docs/` files.
 
 ---
@@ -489,7 +496,7 @@ ZenOmen is licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENS
 
 ## Attribution
 
-ZenOmen is a Rust + Slint descendant of the [OpenOMEN](https://github.com/openomen/openomen) project. It inherits the ACPI, fan control, and RGB interface discoveries originally established by OpenOMEN, while replacing the legacy Python runtime with an unprivileged, type-safe compiled architecture.
+ZenOmen is a Rust + GPUI descendant of the [OpenOMEN](https://github.com/openomen/openomen) project. It inherits the ACPI, fan control, and RGB interface discoveries originally established by OpenOMEN, while replacing the legacy Python runtime with an unprivileged, type-safe compiled architecture.
 
 ---
 
