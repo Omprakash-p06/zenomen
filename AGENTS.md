@@ -17,7 +17,7 @@ These are the canonical repository rules for Codex, Claude Code (`CLAUDE.md`), G
 
 Before changing unfamiliar code, synchronize and inspect the project code graph using Graphicle when available:
 
-1. **Sync repository state:** Run `graphicle sync` (or `graphicle sync --quiet` / `--background`) to ensure on-disk Rust/Slint symbols and imports are indexed.
+1. **Sync repository state:** Run `graphicle sync` (or `graphicle sync --quiet` / `--background`) to ensure on-disk Rust symbols and imports are indexed.
 2. **Inspect project status:** Run `graphicle status` to verify graph generation, file coverage, and agent connectivity.
 3. **Assess symbol provenance and caller/callee context:**
    - Run `graphicle graph explain "<symbol>"` (or `--all`) to inspect definitions and relationships.
@@ -28,7 +28,7 @@ Before changing unfamiliar code, synchronize and inspect the project code graph 
    - Run `graphicle graph query "<question>"` (`--budget N`, `--depth N`, `--seed <node/path>`) for scoped traversal.
    - Run `graphicle graph god-nodes` (`--top N`) before altering central modules such as `AppState`, `AppBridge`, `HardwareProvider`, or `HpWmiConnection`.
 
-- Treat Graphicle as static relationship evidence, not a complete runtime call graph. Cross-check callers, platform `#[cfg(...)]` boundaries, Slint `.slint` callbacks, and tests with `rg` / direct file reads.
+- Treat Graphicle as static relationship evidence, not a complete runtime call graph. Cross-check callers, platform `#[cfg(...)]` boundaries, GPUI views/actions, and tests with `rg` / direct file reads.
 - If Graphicle is unavailable, unbuilt, or stale, state that limitation explicitly and proceed with direct source search and reading; never present a failed or stale query as complete coverage.
 
 ---
@@ -40,7 +40,7 @@ The development environment has **limited available disk space** (e.g., `< 10 GB
 - **Always run `df -h` before and after** every plugin/tool download (`cargo install`, `dotnet tool`, `apt install`, `appimagetool`), every `cargo build` / `cargo test` / `cargo packager` run, and every packaging step.
 - Monitor artifact directory sizes with `du -sh target/ dist/ 2>/dev/null || true`.
 - Preserve `[profile.dev]` and `[profile.test]` settings in [`Cargo.toml`](Cargo.toml) (`debug = 0`, `incremental = false`) so `target/` does not balloon past disk limits.
-- When only working on the privileged daemon or non-UI code, build with `--no-default-features --bin zenomen-hw` to avoid compiling Slint/FemtoVG unnecessarily.
+- When only working on the privileged daemon or non-UI code, build with `--no-default-features --bin zenomen-hw` to avoid compiling GPUI unnecessarily.
 - Clean up stale caches (`cargo clean` or pruning old `dist/` archives) whenever free disk space becomes constrained, and never leave large temporary archives or uncompressed debug artifacts behind.
 
 ---
@@ -80,9 +80,9 @@ These Pull Request and branching rules apply **globally across the entire ZenOme
   - Always perform read-back verification (`write_and_verify` on Linux; pre/post WMI readback on Windows). Where EC register readback is unavailable (thermal profile `0x95` on `8A3D`), honestly report *"Accepted, unverified"*.
 - **Honest Telemetry & Single-Writer UI State:**
   - Missing or unreadable sensors must return `None` / `"Unavailable"`, never synthesized zeros (`0 RPM`, `0°C`, `0 MB`).
-  - UI mutations flow strictly unidirectionally: Slint callback $\to$ `AppCommand` $\to$ `worker.rs` (`InFlightGuard`) $\to$ `AppEvent` $\to$ `AppState::apply` $\to$ `src/app.rs` $\to$ Slint properties.
-- **Slint Design System & Resource Budgets:**
-  - Respect [`ui/theme/`](ui/theme/) tokens (`Obsidian #0F1115`, `Charcoal #17191E`, `Slate #232730`, `Gold #E5A93C`) and 4 px spacing grid (`ThemeMetrics`).
+  - UI mutations flow strictly unidirectionally: GPUI action/click $\to$ `AppCommand` $\to$ `worker.rs` (`InFlightGuard`) $\to$ `AppEvent` $\to$ `AppState::apply` $\to$ `src/ui/entities.rs` (`ShellEntity` / `TelemetryEntity` / `HardwareControlEntity`).
+- **GPUI Design System & Resource Budgets:**
+  - Respect [`src/ui/theme/`](src/ui/theme/) tokens (`bg.canvas #0E1015`, `bg.sidebar #12151C`, `bg.surface #161A23`, `bg.elevated #1D222E`, `accent.primary #6366F1`, `accent.gold #D4A853`) and 4 px / 8 px spacing grid (`Spacing`).
   - Uphold `<= 40 MB` peak GUI RSS, `<= 0.1%` idle CPU, and `<= 15 MB` hardware daemon RSS.
 - **Packaging & Asset Pipeline:**
   - Generate icons solely from the canonical 1024×1024 vector SVG (`data/icons/zenomen.svg`) via `scripts/branding/generate-branding.py`; never chain-downsample PNGs.
@@ -149,7 +149,7 @@ df -h
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 
-# 3. Full test suite (Linux requires headless Xvfb for Slint rendering tests)
+# 3. Full test suite (Linux requires headless Xvfb for GUI tests)
 xvfb-run --auto-servernum cargo test --all
 # On Windows:
 # cargo test --all
@@ -182,7 +182,7 @@ ohmyrust fix --cwd . --apply --json
 df -h
 du -sh target dist 2>/dev/null || true
 ohmyrust deps --cwd . --json
-# The gate can compile and test. On Linux use Xvfb for the Slint tests.
+# The gate can compile and test. On Linux use Xvfb for the GUI tests.
 df -h
 xvfb-run -a ohmyrust gate --cwd . --strict --receipt --json
 # On Windows: ohmyrust gate --cwd . --strict --receipt --json
