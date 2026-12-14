@@ -179,7 +179,7 @@ ohmyrust inspect --json
 
 For a specific audit finding, use `ohmyrust investigate --cwd . --rule RULE --json`, then `ohmyrust prescribe --cwd . --case CASE --json`. For disk pressure, inspect `ohmyrust clean --cwd . --json` before applying cleanup. Report failed, skipped, or degraded checks. The repository's Linux and Windows CI requirements still apply.
 
-When GPUI migration work starts, read [`gpui-taste`](.agents/skills/gpui-taste/SKILL.md) before editing a GPUI view, theme, layout, or interaction.
+When doing GPUI development or migration work, read and follow the installed GPUI and UI taste skills (`gpui-kit`, `gpui-kit-design-guides`, `gpui-fundamentals`, `gpui-init`, `gpui-elements`, `gpui-entities`, `gpui-styling`, `gpui-actions`, `gpui-async`, `gpui-patterns`, `gpui-code-quality`, `gpui-testing`, `gpui-troubleshooting`, and `product-ui-taste`) before editing a GPUI view, theme, layout, or interaction.
 
 ---
 
