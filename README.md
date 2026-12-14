@@ -399,7 +399,7 @@ Windows service tests use an injected `FakeWmiAdapter`, so they run deterministi
 
 ### Verifying Resource Budgets
 
-ZenOmen targets **≤40 MB peak RSS** for the GUI and **≤15 MB RSS** for the service. Measure them on Linux with:
+ZenOmen targets **≤80 MB peak working set** for the open GUI window (GPUI renderer baseline; the tray-resident footprint is far smaller — the window is torn down and the working set trimmed on close-to-tray) and **≤15 MB RSS** for the service. See [`docs/RESOURCE-BUDGET.md`](docs/RESOURCE-BUDGET.md). Measure them on Linux with:
 
 ```bash
 bash scripts/measure-budget.sh dashboard-open 60 ./target/release/zenomen

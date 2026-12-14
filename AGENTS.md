@@ -83,7 +83,7 @@ These Pull Request and branching rules apply **globally across the entire ZenOme
   - UI mutations flow strictly unidirectionally: GPUI action/click $\to$ `AppCommand` $\to$ `worker.rs` (`InFlightGuard`) $\to$ `AppEvent` $\to$ `AppState::apply` $\to$ `src/ui/entities.rs` (`ShellEntity` / `TelemetryEntity` / `HardwareControlEntity`).
 - **GPUI Design System & Resource Budgets:**
   - Respect [`src/ui/theme/`](src/ui/theme/) tokens (`bg.canvas #0E1015`, `bg.sidebar #12151C`, `bg.surface #161A23`, `bg.elevated #1D222E`, `accent.primary #6366F1`, `accent.gold #D4A853`) and 4 px / 8 px spacing grid (`Spacing`).
-  - Uphold `<= 40 MB` peak GUI RSS, `<= 0.1%` idle CPU, and `<= 15 MB` hardware daemon RSS.
+  - Uphold `<= 80 MB` peak GUI working set with the window open (GPUI renderer baseline; the tray-resident window is torn down and trimmed — see [`docs/RESOURCE-BUDGET.md`](docs/RESOURCE-BUDGET.md)), `<= 0.1%` idle CPU, and `<= 15 MB` hardware daemon RSS.
 - **Packaging & Asset Pipeline:**
   - Generate icons solely from the canonical 1024×1024 vector SVG (`data/icons/zenomen.svg`) via `scripts/branding/generate-branding.py`; never chain-downsample PNGs.
   - Maintain WiX Toolset pinned at `4.0.6` (MS-RL license) in `.github/workflows/release.yml` using `packaging/windows/wix/ZenOmen.wxs` and keep Linux/Windows release artifacts strictly isolated.
