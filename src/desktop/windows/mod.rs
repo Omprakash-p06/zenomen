@@ -17,6 +17,7 @@ pub use notifications::show_notification;
 pub use paths::{AppDataPaths, resolve_app_data_paths, resolve_app_data_paths_from};
 pub use releases::open_releases_page;
 pub use single_instance::{
-    MutexHandle, SingleInstanceResult, acquire_single_instance, present_existing_window,
+    MutexHandle, SingleInstanceResult, acquire_single_instance, install_present_window,
+    present_existing_window, signal_present_window,
 };
 pub use tray::{TrayHandle, register_tray_icon, remove_tray_icon};

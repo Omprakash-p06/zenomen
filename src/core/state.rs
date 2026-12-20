@@ -516,6 +516,8 @@ mod tests {
             power_profiles: vec!["quiet".to_string(), "balanced".to_string()],
             rgb_profile: Some("aurora".to_string()),
             battery: None,
+            network_download_bps: Some(8_000_000),
+            network_upload_bps: Some(900_000),
         }
     }
 }

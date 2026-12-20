@@ -1,7 +1,7 @@
 //! Performance and memory benchmarking instrumentation.
 //!
-//! Tracks memory consumption (RSS, PSS, Private Dirty) to uphold the <=40 MB peak
-//! RSS constraint (`PERF-01`, `PERF-02`).
+//! Tracks memory consumption (RSS, PSS, Private Dirty) against the GPUI
+//! resource budget in `docs/RESOURCE-BUDGET.md` (`PERF-01`, `PERF-02`).
 //!
 //! Reads `/proc/self/smaps_rollup` with fallback to `/proc/self/status`.
 

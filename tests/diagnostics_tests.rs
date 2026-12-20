@@ -90,6 +90,8 @@ fn collect_diagnostics_with_mock_roots() {
             ],
             rgb_profile: None,
             battery: None,
+            network_download_bps: Some(12_500_000),
+            network_upload_bps: Some(1_250_000),
         }),
         last_sampling_error: Some("Transitory sensor read timeout".to_string()),
         ..AppState::default()
