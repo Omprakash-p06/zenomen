@@ -43,6 +43,17 @@ pub fn format_network_rate(bps: u64) -> (String, &'static str) {
     (text, UNITS[unit])
 }
 
+/// Format the CPU metric card detail line honestly: omit unavailable temperature
+/// or zero (`0 MHz`) frequency rather than displaying fabricated zeros.
+pub fn format_cpu_detail(temp_c: Option<f32>, freq_mhz: u32) -> Option<String> {
+    match (temp_c, freq_mhz) {
+        (Some(temp), freq) if freq > 0 => Some(format!("CPU temp {temp:.0} °C · {freq} MHz")),
+        (Some(temp), _) => Some(format!("CPU temp {temp:.0} °C")),
+        (None, freq) if freq > 0 => Some(format!("{freq} MHz")),
+        (None, _) => None,
+    }
+}
+
 /// [`format_network_rate`] as a single string, for detail lines.
 pub fn format_network_rate_full(bps: u64) -> String {
     let (value, unit) = format_network_rate(bps);
@@ -225,14 +236,9 @@ impl Render for OverviewView {
             .filter(|_| caps.has_cpu_metrics())
             .map(|s| format!("{:.0}", s.cpu_utilization).into())
             .unwrap_or_default();
-        let cpu_detail = snap.and_then(|s| {
-            s.cpu_temperature_c.map(|temp| {
-                SharedString::from(format!(
-                    "CPU temp {temp:.0} °C · {} MHz",
-                    s.cpu_frequency_mhz
-                ))
-            })
-        });
+        let cpu_detail = snap
+            .and_then(|s| format_cpu_detail(s.cpu_temperature_c, s.cpu_frequency_mhz))
+            .map(SharedString::from);
         let cpu_value_color = snap
             .and_then(|s| s.cpu_temperature_c)
             .map(|temp| c.thermal_color(temp));
@@ -494,5 +500,19 @@ mod tests {
             ("2.5".to_string(), "GB/s")
         );
         assert_eq!(format_network_rate_full(12_500_000), "12.5 MB/s");
+    }
+
+    #[test]
+    fn cpu_detail_omits_unavailable_zero_frequency() {
+        assert_eq!(
+            format_cpu_detail(Some(68.2), 3450),
+            Some("CPU temp 68 °C · 3450 MHz".to_string())
+        );
+        assert_eq!(
+            format_cpu_detail(Some(68.2), 0),
+            Some("CPU temp 68 °C".to_string())
+        );
+        assert_eq!(format_cpu_detail(None, 3450), Some("3450 MHz".to_string()));
+        assert_eq!(format_cpu_detail(None, 0), None);
     }
 }

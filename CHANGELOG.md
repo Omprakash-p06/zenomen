@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-28
+
+### Fixed
+- Fixed Windows CPU frequency sampling (`src/hardware/windows/cpu.rs`) always returning `0 MHz` on multi-core CPUs because `CallNtPowerInformation(ProcessorInformation)` was given a single-processor output buffer (`STATUS_BUFFER_TOO_SMALL`); it now allocates a buffer sized for all logical processors (growing on `STATUS_BUFFER_TOO_SMALL`) and averages active core frequencies. Also updated the Overview CPU detail line (`src/ui/screens/overview.rs`) to omit unavailable `0 MHz` readings rather than rendering a fabricated zero.
+- Raised GitHub Releases update-check timeouts in `src/update.rs` (`5s` connect, `12s` read, `15s` overall, up from `6s` total) with one automatic retry on transient timeouts and a clearer timeout message, preventing spurious startup check failures while Wi-Fi is coming up or during brief API latency spikes.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added

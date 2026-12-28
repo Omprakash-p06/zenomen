@@ -196,3 +196,18 @@ fn test_sensor_telemetry_readings() {
     assert!(read_fan_rpms().is_empty());
     assert!(read_fan_readings().is_empty());
 }
+
+#[test]
+fn test_cpu_frequency_averaging_and_live_read() {
+    use zenomen::hardware::windows::cpu::{average_cpu_frequency_mhz, read_cpu_frequency};
+
+    assert_eq!(average_cpu_frequency_mhz(&[]), None);
+    assert_eq!(average_cpu_frequency_mhz(&[0, 0, 0]), None);
+    assert_eq!(average_cpu_frequency_mhz(&[3200, 0, 3600]), Some(3400.0));
+
+    let mhz = read_cpu_frequency().expect("Windows host should report live CPU frequency");
+    assert!(
+        mhz > 100.0 && mhz < 20_000.0,
+        "Expected plausible live CPU frequency in MHz, got {mhz}"
+    );
+}

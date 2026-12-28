@@ -118,14 +118,39 @@ pub fn read_cpu_utilization(sampler: &mut WindowsCpuSampler) -> Option<f32> {
     }
 }
 
-/// Read CPU frequency in MHz via Windows power information.
+/// Compute the mean CPU frequency in MHz across active logical processors,
+/// ignoring zero entries. Returns `None` if no positive readings are present.
+pub fn average_cpu_frequency_mhz(frequencies_mhz: &[u32]) -> Option<f32> {
+    let mut sum: u64 = 0;
+    let mut count: u64 = 0;
+    for &mhz in frequencies_mhz {
+        if mhz > 0 {
+            sum += u64::from(mhz);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        None
+    } else {
+        Some((sum as f64 / count as f64) as f32)
+    }
+}
+
+/// Read CPU frequency in MHz via Windows `CallNtPowerInformation(ProcessorInformation)`.
+///
+/// `ProcessorInformation` populates one `PROCESSOR_POWER_INFORMATION` struct per
+/// logical processor in the active processor group; passing a single-element buffer
+/// fails with `STATUS_BUFFER_TOO_SMALL` on multi-core CPUs.
 pub fn read_cpu_frequency() -> Option<f32> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Power::{CallNtPowerInformation, ProcessorInformation};
 
+        const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
+        const MAX_LOGICAL_PROCESSORS: usize = 1024;
+
         #[repr(C)]
-        #[derive(Default)]
+        #[derive(Clone, Copy, Default)]
         struct ProcessorPowerInformation {
             number: u32,
             max_mhz: u32,
@@ -135,21 +160,38 @@ pub fn read_cpu_frequency() -> Option<f32> {
             current_idle_state: u32,
         }
 
-        let mut info = ProcessorPowerInformation::default();
-        // SAFETY: Output buffer is stack-allocated, aligned, and its exact byte size is passed.
-        let status = unsafe {
-            CallNtPowerInformation(
-                ProcessorInformation,
-                std::ptr::null(),
-                0,
-                &mut info as *mut _ as *mut std::ffi::c_void,
-                std::mem::size_of::<ProcessorPowerInformation>() as u32,
-            )
-        };
-        if status >= 0 && info.current_mhz > 0 {
-            Some(info.current_mhz as f32)
-        } else {
-            None
+        let mut slots = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1)
+            .clamp(1, MAX_LOGICAL_PROCESSORS);
+
+        loop {
+            let mut infos = vec![ProcessorPowerInformation::default(); slots];
+            let byte_len = (infos.len() * std::mem::size_of::<ProcessorPowerInformation>()) as u32;
+
+            // SAFETY: `infos` is a contiguous, properly aligned buffer of `slots`
+            // `ProcessorPowerInformation` structs whose exact byte length is `byte_len`.
+            let status = unsafe {
+                CallNtPowerInformation(
+                    ProcessorInformation,
+                    std::ptr::null(),
+                    0,
+                    infos.as_mut_ptr().cast::<std::ffi::c_void>(),
+                    byte_len,
+                )
+            };
+
+            if status >= 0 {
+                let mhz_values: Vec<u32> = infos.iter().map(|i| i.current_mhz).collect();
+                return average_cpu_frequency_mhz(&mhz_values);
+            }
+
+            if status == STATUS_BUFFER_TOO_SMALL && slots < MAX_LOGICAL_PROCESSORS {
+                slots = (slots * 2).min(MAX_LOGICAL_PROCESSORS);
+                continue;
+            }
+
+            return None;
         }
     }
     #[cfg(not(windows))]
