@@ -35,11 +35,10 @@ jobs:
             exit 1
           fi
 
-      - name: Install Rust toolchain (stable, clippy, rustfmt)
-        run: |
-          rustup toolchain install stable --profile minimal \
-            --component clippy --component rustfmt
-          rustup default stable
+      # Pinned via rust-toolchain.toml (channel + components); rustup installs
+      # it automatically on first cargo/rustup invocation in the repo root.
+      - name: Install Rust toolchain (pinned, see rust-toolchain.toml)
+        run: rustup show
 
       - name: Install native Linux build dependencies
         run: |
@@ -137,10 +136,10 @@ jobs:
             exit 1
           fi
 
-      - name: Install Rust toolchain (stable, clippy, rustfmt)
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
-          rustup default stable
+      # Pinned via rust-toolchain.toml (channel + components); rustup installs
+      # it automatically on first cargo/rustup invocation in the repo root.
+      - name: Install Rust toolchain (pinned, see rust-toolchain.toml)
+        run: rustup show
 
       - name: Check formatting
         run: cargo fmt --all -- --check
