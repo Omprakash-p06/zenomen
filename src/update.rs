@@ -15,8 +15,22 @@ pub const RELEASES_URL: &str = "https://github.com/Omprakash-p06/zenomen/release
 /// GitHub rejects requests without a `User-Agent`.
 const USER_AGENT: &str = concat!("ZenOmen/", env!("CARGO_PKG_VERSION"));
 
-/// A release check must never stall the UI for long.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
+/// Connect timeout for GitHub Releases checks.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Socket read timeout for GitHub Releases checks.
+const READ_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Overall deadline per attempt. The check runs on its own background thread,
+/// so a modest window tolerates slow Wi-Fi bring-up after login or wake without
+/// stalling the UI.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Number of attempts before reporting a transient timeout failure.
+const MAX_ATTEMPTS: usize = 2;
+
+/// Short pause before retrying a timed-out request.
+const RETRY_BACKOFF: Duration = Duration::from_millis(500);
 
 /// A published release as far as the app needs to know about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,17 +171,86 @@ pub fn parse_release(body: &str) -> Result<ReleaseInfo, UpdateError> {
     })
 }
 
+fn is_timeout_error(err: &ureq::Error) -> bool {
+    let ureq::Error::Transport(transport) = err else {
+        return false;
+    };
+    if let Some(io_err) =
+        std::error::Error::source(transport).and_then(|src| src.downcast_ref::<std::io::Error>())
+        && matches!(
+            io_err.kind(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+        )
+    {
+        return true;
+    }
+    transport
+        .message()
+        .is_some_and(|msg| msg.to_ascii_lowercase().contains("timed out"))
+}
+
+fn format_request_error(err: &ureq::Error) -> String {
+    if is_timeout_error(err) {
+        format!(
+            "timed out contacting GitHub Releases after {}s",
+            REQUEST_TIMEOUT.as_secs()
+        )
+    } else {
+        err.to_string()
+    }
+}
+
+fn fetch_with_retry<T, E, F, R>(
+    max_attempts: usize,
+    mut attempt: F,
+    should_retry: R,
+    backoff: Duration,
+) -> Result<T, E>
+where
+    F: FnMut() -> Result<T, E>,
+    R: Fn(&E) -> bool,
+{
+    let retries_remaining = max_attempts.saturating_sub(1);
+    let mut attempts_left = retries_remaining;
+    loop {
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(err) if attempts_left > 0 && should_retry(&err) => {
+                attempts_left -= 1;
+                if !backoff.is_zero() {
+                    std::thread::sleep(backoff);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 /// Ask GitHub for the newest release and compare it with `current`.
 ///
-/// Runs one blocking HTTPS request with a bounded timeout; callers must keep it
-/// off the UI thread.
+/// Runs blocking HTTPS requests with bounded connect/read/total timeouts and
+/// one retry on transient timeouts; callers must keep it off the UI thread.
 pub fn check_latest(current: &str) -> Result<UpdateCheck, UpdateError> {
-    let response = ureq::get(RELEASES_API)
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/vnd.github+json")
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(READ_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
-        .call()
-        .map_err(|e| UpdateError::Request(e.to_string()))?;
+        .build();
+
+    let response = fetch_with_retry(
+        MAX_ATTEMPTS,
+        || {
+            agent
+                .get(RELEASES_API)
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/vnd.github+json")
+                .call()
+                .map_err(Box::new)
+        },
+        |err| is_timeout_error(err),
+        RETRY_BACKOFF,
+    )
+    .map_err(|e| UpdateError::Request(format_request_error(&e)))?;
 
     let body = response
         .into_string()
@@ -260,5 +343,51 @@ mod tests {
         assert!(available.is_available());
         assert_eq!(available.message(), "v9.9.9 is available");
         assert!(!UpdateStatus::UpToDate.is_available());
+    }
+
+    #[test]
+    fn fetch_with_retry_retries_once_on_timeout_then_succeeds() {
+        let mut calls = 0usize;
+        let result = fetch_with_retry(
+            2,
+            || {
+                calls += 1;
+                if calls == 1 { Err("timeout") } else { Ok("ok") }
+            },
+            |err| *err == "timeout",
+            Duration::ZERO,
+        );
+        assert_eq!(result, Ok("ok"));
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn fetch_with_retry_does_not_retry_non_timeout_errors() {
+        let mut calls = 0usize;
+        let result: Result<&str, &str> = fetch_with_retry(
+            2,
+            || {
+                calls += 1;
+                Err("dns")
+            },
+            |err| *err == "timeout",
+            Duration::ZERO,
+        );
+        assert_eq!(result, Err("dns"));
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn timeout_error_formatting_is_human_readable() {
+        let io_timeout = std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out");
+        let err = ureq::Error::from(io_timeout);
+        assert!(is_timeout_error(&err));
+        assert_eq!(
+            format_request_error(&err),
+            format!(
+                "timed out contacting GitHub Releases after {}s",
+                REQUEST_TIMEOUT.as_secs()
+            )
+        );
     }
 }
