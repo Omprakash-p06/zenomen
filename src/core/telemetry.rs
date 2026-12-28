@@ -75,7 +75,7 @@ impl TelemetryPoint {
             cpu: (!snapshot.cpu_name.is_empty()).then_some(snapshot.cpu_utilization),
             gpu: snapshot.gpu_utilization,
             ram: (snapshot.ram_total_mb > 0)
-                .then(|| (snapshot.ram_used_mb as f32 / snapshot.ram_total_mb as f32) * 100.0),
+                .then_some((snapshot.ram_used_mb as f32 / snapshot.ram_total_mb as f32) * 100.0),
             fan: snapshot.fan_rpms.first().map(|rpm| *rpm as f32),
             download: snapshot.network_download_bps.map(|bps| bps as f32),
             upload: snapshot.network_upload_bps.map(|bps| bps as f32),
